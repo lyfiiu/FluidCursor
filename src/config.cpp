@@ -414,9 +414,7 @@ bool ConfigManager::Load() {
     ExtractJsonString(content, "customAccent", config_.customAccentHex);
     ExtractJsonString(content, "customTrailColor", config_.customTrailHex);
 
-    // Always-on core fusion & directional recovery behaviors (options removed from UI per v1.5)
     config_.hideSystemArrow = true;
-    config_.directionalRecovery = true;
 
     ClampConfig(config_);
     TouchWriteTime();
@@ -437,7 +435,6 @@ void ConfigManager::ClampConfig(AppConfig& cfg) {
     cfg.autoHideDelaySec = std::clamp(cfg.autoHideDelaySec, 0.0f, 300.0f);
     cfg.maxTrailNodes    = std::clamp(cfg.maxTrailNodes, 12, 128);
     cfg.hideSystemArrow = true;
-    cfg.directionalRecovery = true;
 }
 
 bool ConfigManager::ParseHotkeySpec(const std::string& spec, UINT& outMods, UINT& outVk) {

@@ -10,6 +10,9 @@ namespace fc {
 inline constexpr const wchar_t* kAppVersionW = L"1.5.0";
 inline constexpr const char* kAppVersionA = "1.5.0";
 
+// 箭头在屏幕坐标系中固定指向左上方（约 -116°），设置预览与实际渲染共用。
+inline constexpr float kRestAngleRad = -2.0245819f;
+
 enum class ThemePreset : int {
     Mist     = 0,  // Minimalist frosted translucent silver-white (matches reference video)
     Skydive  = 1,  // OpenAI Skydive inspired crisp ice-blue & white glow
@@ -75,7 +78,6 @@ struct AppConfig {
     bool hideSystemArrow = true;
     bool pauseInFullscreen = true;
     bool clickPulse = true;
-    bool directionalRecovery = true;  // CW/CCW curvature-aware bloom & angular settle (always enabled by default)
     bool physicsMotionBlur = false;   // Frame-displacement physical shutter motion blur trail mode
     bool shakeToLocate = false;       // macOS-style shake cursor rapidly to enlarge & locate
     bool excludeFromCapture = false;  // Hide overlay cursor from screenshots / screen capture (WDA_EXCLUDEFROMCAPTURE)

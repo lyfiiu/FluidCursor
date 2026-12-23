@@ -66,6 +66,43 @@ bool TestPhysicsMotionBlurAtHz(double hz) {
     return true;
 }
 
+bool TestFixedArrow(bool physics, float direction) {
+    fc::AppConfig cfg{};
+    cfg.physicsMotionBlur = physics;
+    fc::MotionEngine engine;
+    engine.Reset(540.0f, 400.0f, 0.0, 1.0f);
+    const float restAngle = engine.Step(0.0, 1.0f, cfg, true).arrowAngle;
+
+    // 以 120 Hz 沿圆周快速移动半秒，再急停，逐帧检查收拢和恢复。
+    fc::MotionSnapshot snap;
+    bool recovering = false;
+    for (int frame = 1; frame <= 204; ++frame) {
+        const double t = frame / 120.0;
+        if (frame <= 60) {
+            const float phase = direction * frame * (6.2831853f / 60.0f);
+            engine.PushSample(400.0f + 140.0f * std::cos(phase), 400.0f + 140.0f * std::sin(phase), t);
+        }
+        snap = engine.Step(t, 1.0f, cfg, true);
+        if (std::abs(snap.arrowAngle - restAngle) > 1e-5f) {
+            std::printf("箭头发生旋转：物理模式=%d，方向=%.0f，帧=%d，角度=%.4f\n",
+                        physics, direction, frame, snap.arrowAngle);
+            return false;
+        }
+        // 回到圆周最右侧时，顺、逆时针的拖尾方向应当相反。
+        if (frame == 60 && (snap.morph < 0.95f || snap.trail.size() < 2 ||
+                            direction * (snap.headY - snap.trail[1].y) <= 0.0f)) {
+            std::puts("高速移动未充分形变，或拖尾未跟随运动方向");
+            return false;
+        }
+        if (frame > 60 && snap.morph > 0.1f && snap.morph < 0.9f) recovering = true;
+    }
+    if (!recovering || snap.morph != 0.0f || !snap.isIdle) {
+        std::puts("停下后未平滑恢复并进入空闲状态");
+        return false;
+    }
+    return true;
+}
+
 bool TestShakeToLocate() {
     fc::AppConfig cfg{};
     cfg.shakeToLocate = true;
@@ -115,6 +152,10 @@ int main() {
     ok &= TestPhysicsMotionBlurAtHz(144.0);
     ok &= TestPhysicsMotionBlurAtHz(160.0);
     ok &= TestPhysicsMotionBlurAtHz(240.0);
+    for (bool physics : {false, true}) {
+        ok &= TestFixedArrow(physics, 1.0f);
+        ok &= TestFixedArrow(physics, -1.0f);
+    }
     ok &= TestShakeToLocate();
     return ok ? 0 : 1;
 }

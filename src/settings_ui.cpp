@@ -172,9 +172,8 @@ void DrawMiniCursorShape(
     }
 
     // Build upper-left oriented Skydive Dart or Classic Stemmed Arrow around center (cx, cy)
-    const float angle = -2.02458f; // -116 deg (matches real FluidCursor rest angle)
-    const float ca = std::cos(angle);
-    const float sa = std::sin(angle);
+    const float ca = std::cos(kRestAngleRad);
+    const float sa = std::sin(kRestAngleRad);
     auto toPt = [&](float fwd, float side, float dyOff = 0.0f) -> Gdiplus::PointF {
         float lx = fwd * sz;
         float ly = side * sz;
@@ -688,7 +687,6 @@ void SettingsUI::CreateControls(HWND hwnd) {
     sldTrailNodes_   = addSlider(8, L"轨迹精度节点", IDC_SLD_TRAIL_NODES, 12, 128, 8);
 
     // --- Section 3: Interaction, Safety & System Overlay Coverage ---
-    // (Directional recovery & native cursor fusion are enabled by default with options removed.)
     addCtrl(L"BUTTON", L"交互、快捷键与系统界面覆盖", BS_GROUPBOX, 16, 504, 528, 132, 0, fontBold_);
 
     chkPhysicsBlur_    = addCtrl(L"BUTTON", L"物理运动模糊拖尾（按帧位移）",   BS_AUTOCHECKBOX | WS_TABSTOP, 28,  522, 244, 18, IDC_CHK_PHYSICS_BLUR,    fontRegular_);
@@ -843,7 +841,6 @@ void SettingsUI::ReadControlsAndNotify(bool saveToDisk) {
     currentCfg_.enableHotkeys      = GetCheck(chkEnableHotkeys_);
     currentCfg_.hideTrayIcon       = GetCheck(chkHideTray_);
     currentCfg_.hideSystemArrow    = true;
-    currentCfg_.directionalRecovery = true;
 
     ConfigManager::ClampConfig(currentCfg_);
     UpdateSliderValueLabels();

@@ -16,7 +16,7 @@ cbuffer FrameCB : register(b0)
     float4 geomParams;         // x = cursorSizePx, y = trailHeadRadiusPx, z = dpiScale, w = showCursor (0 or 1)
     float4 clickState;         // x = clickScale, y = clickPulse [0..1], zw = clickPos local px
     float4 styleParams;        // x = trailPeakOpacity, y = glowBoost, z = trailCount, w = masterOpacity [0..1]
-    float4 shapeState;         // x = prevShape, y = currShape, z = shapeBlend [0..1], w = curveSpin [-1..1]
+    float4 shapeState;         // x = prevShape, y = currShape, z = shapeBlend [0..1]
     float4 variantParams;      // x = cursorStyle (0..3), y = trailStyle (0..4), z = timeSec, w = speed heat [0..1]
 
     float4 arrowFillColor;     // rgba
@@ -181,7 +181,7 @@ inline constexpr const char* kFluidCursorHLSL_Part2 = R"HLSL(
 // -------------------------------------------------------------------------
 
 // 0a: OpenAI Skydive inspired rounded stemless dart (bevel-centroid morph)
-float sdSkydiveDart(float2 rel, float L, float rHead, float angle, float morph, float curveSpin)
+float sdSkydiveDart(float2 rel, float L, float rHead, float angle, float morph)
 {
     float ca = cos(angle);
     float sa = sin(angle);
@@ -206,12 +206,6 @@ float sdSkydiveDart(float2 rel, float L, float rHead, float angle, float morph, 
     float backX  = lerp(-(L - baseTipR), pivotX, mLen);
     float halfW  = lerp(max(baseW - baseTipR, 0.5), 0.0, pow(mWing, 0.85));
 
-    float asym = clamp(curveSpin, -1.0, 1.0) * midPulse * 0.18;
-    float halfWPos = max(halfW * (1.0 + asym), 0.0);
-    float halfWNeg = max(halfW * (1.0 - asym), 0.0);
-    float backXPos = backX + asym * L * 0.08;
-    float backXNeg = backX - asym * L * 0.08;
-
     float2 A = float2(ax, 0.0);
     float dSeg = sdSegment(pLocal, A, float2(backX, 0.0)) - rCorner;
 
@@ -222,8 +216,8 @@ float sdSkydiveDart(float2 rel, float L, float rHead, float angle, float morph, 
     }
     else
     {
-        float2 B = float2(backXPos, halfWPos);
-        float2 C = float2(backXNeg, -halfWNeg);
+        float2 B = float2(backX, halfW);
+        float2 C = float2(backX, -halfW);
         float triRaw = sdTriangle(pLocal, A, B, C) - rCorner;
         float wBlend = smoothstep(0.15, 1.0, halfW);
         dTri = lerp(dSeg, triRaw, wBlend);
@@ -244,7 +238,7 @@ float sdSkydiveDart(float2 rel, float L, float rHead, float angle, float morph, 
 }
 
 // 0b: Classic modern pointed arrow with refined short stem
-float sdClassicArrow(float2 rel, float L, float rHead, float angle, float morph, float curveSpin)
+float sdClassicArrow(float2 rel, float L, float rHead, float angle, float morph)
 {
     float ca = cos(angle);
     float sa = sin(angle);
@@ -269,15 +263,14 @@ float sdClassicArrow(float2 rel, float L, float rHead, float angle, float morph,
     float ax     = lerp(-baseTipR, pivotX, mLen);
     float backX  = lerp(-(headLen - baseTipR), pivotX, mLen);
     float halfW  = lerp(max(baseW - baseTipR, 0.5), 0.0, pow(mWing, 0.85));
-    float asym = clamp(curveSpin, -1.0, 1.0) * midPulse * 0.15;
 
     float dSeg = sdSegment(pLocal, float2(ax, 0.0), float2(backX, 0.0)) - rCorner;
     float dTri = dSeg;
     if (halfW > 0.15 && abs(ax - backX) > 0.15)
     {
         float2 A = float2(ax, 0.0);
-        float2 B = float2(backX, max(halfW * (1.0 + asym), 0.0));
-        float2 C = float2(backX, -max(halfW * (1.0 - asym), 0.0));
+        float2 B = float2(backX, halfW);
+        float2 C = float2(backX, -halfW);
         float triRaw = sdTriangle(pLocal, A, B, C) - rCorner;
         dTri = lerp(dSeg, triRaw, smoothstep(0.15, 1.0, halfW));
     }
@@ -327,15 +320,15 @@ float sdDotCursor(float2 rel, float L, float rHead, float angle, float morph)
     return sdSegment(pLocal, float2(0.0, 0.0), float2(-stretch, 0.0)) - rCur;
 }
 
-float sdArrowShape(float2 rel, float L, float rHead, float angle, float morph, float curveSpin, int cursorStyle)
+float sdArrowShape(float2 rel, float L, float rHead, float angle, float morph, int cursorStyle)
 {
     [branch]
     switch (cursorStyle)
     {
-    case 1:  return sdClassicArrow(rel, L, rHead, angle, morph, curveSpin);
+    case 1:  return sdClassicArrow(rel, L, rHead, angle, morph);
     case 2:  return sdOsuCursor(rel, L, rHead, morph);
     case 3:  return sdDotCursor(rel, L, rHead, angle, morph);
-    default: return sdSkydiveDart(rel, L, rHead, angle, morph, curveSpin);
+    default: return sdSkydiveDart(rel, L, rHead, angle, morph);
     }
 }
 
@@ -421,9 +414,9 @@ float sdMoveAllShape(float2 rel, float L)
 }
 
 // 9: AppStarting (arrow + sleek orbiting liquid spinner arc beside lower-right)
-float sdAppStartingShape(float2 rel, float L, float rHead, float angle, float morph, float curveSpin, int cursorStyle, float timeSec)
+float sdAppStartingShape(float2 rel, float L, float rHead, float angle, float morph, int cursorStyle, float timeSec)
 {
-    float dArrow = sdArrowShape(rel, L, rHead, angle, morph, curveSpin, cursorStyle);
+    float dArrow = sdArrowShape(rel, L, rHead, angle, morph, cursorStyle);
     float spinVis = 1.0 - smoothstep(0.10, 0.65, morph);
     if (spinVis <= 0.01) return dArrow;
 
@@ -465,17 +458,17 @@ float LerpSymmetricAxis(float a, float b, float t)
     return a + d * t;
 }
 
-float EvalSingleShape(int shapeId, float2 rel, float L, float rHead, float arrowAngle, float morph, float curveSpin, int cursorStyle, float timeSec, float grip)
+float EvalSingleShape(int shapeId, float2 rel, float L, float rHead, float arrowAngle, float morph, int cursorStyle, float timeSec, float grip)
 {
     [branch]
     if (shapeId == 0)
     {
-        return sdArrowShape(rel, L, rHead, arrowAngle, morph, curveSpin, cursorStyle);
+        return sdArrowShape(rel, L, rHead, arrowAngle, morph, cursorStyle);
     }
     [branch]
     if (shapeId == 9)
     {
-        return sdAppStartingShape(rel, L, rHead, arrowAngle, morph, curveSpin, cursorStyle, timeSec);
+        return sdAppStartingShape(rel, L, rHead, arrowAngle, morph, cursorStyle, timeSec);
     }
 
     [branch]
@@ -519,7 +512,6 @@ float EvalUnifiedCursorSDF(
     int prevShape,
     int currShape,
     float shapeBlend,
-    float curveSpin,
     int cursorStyle,
     float timeSec)
 {
@@ -563,7 +555,7 @@ float EvalUnifiedCursorSDF(
         {
             pEval = (k == 0) ? (rel - centerShift * shapeBlend) : (rel + centerShift * (1.0 - shapeBlend));
         }
-        dRes[k] = EvalSingleShape(sid, pEval, L, rHead, arrowAngle, morph, curveSpin, cursorStyle, timeSec, grip);
+        dRes[k] = EvalSingleShape(sid, pEval, L, rHead, arrowAngle, morph, cursorStyle, timeSec, grip);
     }
 
     if (!doBlend) return dRes[0];
@@ -649,7 +641,6 @@ float4 PSMain(VSOut inp) : SV_TARGET
     int prevShape = (int)round(shapeState.x);
     int currShape = (int)round(shapeState.y);
     float shapeBlend = saturate(shapeState.z);
-    float curveSpin = shapeState.w;
 
     int cursorStyle = (int)round(variantParams.x);
     int trailStyle  = (int)round(variantParams.y);
@@ -688,7 +679,7 @@ float4 PSMain(VSOut inp) : SV_TARGET
             float2 pRel = (p == 0) ? rel : (rel - shadowOff);
             sdfOut[p] = EvalUnifiedCursorSDF(
                 pRel, cursorSize, rHead, angle, morph,
-                prevShape, currShape, shapeBlend, curveSpin, cursorStyle, timeSec);
+                prevShape, currShape, shapeBlend, cursorStyle, timeSec);
         }
         dCursor = sdfOut[0];
         dShadow = sdfOut[1];

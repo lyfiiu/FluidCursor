@@ -31,7 +31,7 @@ struct MotionSnapshot {
 
     // Velocity morph state: 0 = crisp cursor shape, 1 = fully melted into fluid trail
     float morph = 0.0f;
-    float arrowAngle = -2.02458f; // Radians; rest angle ~ -116 deg (upper-left)
+    float arrowAngle = kRestAngleRad;
     float speedDip = 0.0f;        // Smoothed speed in DIPs/sec
     float slash = 0.0f;           // High-speed blade intensity [0..1]
     float clickScale = 1.0f;      // Combined click spring + subtle shape-switch breath scale
@@ -39,11 +39,10 @@ struct MotionSnapshot {
     float clickX = 0.0f;
     float clickY = 0.0f;
 
-    // Cross-shape smooth SDF transition & CW/CCW directional recovery spin
+    // 跨形态平滑过渡
     int prevShape = 0;            // CursorShape integer ID
     int currShape = 0;            // CursorShape integer ID
     float shapeBlend = 1.0f;      // Eased blend factor [0..1]: 0 = prevShape, 1 = currShape
-    float curveSpin = 0.0f;       // Signed CW(+)/CCW(-) flourish during bloom recovery [-1..1]
     float masterOpacity = 1.0f;   // Smooth auto-hide fade factor [0..1]
 
     // Resampled smooth centripetal Catmull-Rom ribbon nodes (index 0 = head, back = tail)
@@ -69,7 +68,7 @@ struct MotionSnapshot {
     // If autoHideDelaySec > 0 and waiting to fade out, seconds remaining until auto-hide starts (-1 if N/A)
     double nextAutoHideWakeSec = -1.0;
 
-    // True when motion, velocity morph, shape transition, directional settle, trail, fade & clicks have settled
+    // 移动、变形、拖尾、淡入淡出和点击动画均已结束。
     bool isIdle = true;
 };
 
@@ -77,8 +76,6 @@ class MotionEngine {
 public:
     static constexpr size_t kMaxShaderTrailPoints = 128;
     static constexpr size_t kMaxSparks = 32;
-    // Standard upper-left pointer orientation (-116 deg in screen Y-down coords)
-    static constexpr float kRestAngleRad = -2.0245819f;
 
     MotionEngine();
 
@@ -90,7 +87,7 @@ public:
     // Notify mouse button down/up for subtle tactile feedback
     void OnMouseButton(bool down, float x, float y, double nowSec);
 
-    // Advance physics, velocity/displacement morph, CW/CCW recovery, auto-hide fade, and cross-shape morphing
+    // 更新物理状态、移动形变、自动隐藏及形态切换。
     MotionSnapshot Step(
         double nowSec,
         float dpiScale,
@@ -112,8 +109,6 @@ private:
     };
 
     static float SmoothStep(float edge0, float edge1, float x);
-    static float WrapAngleDelta(float target, float current);
-    static float LerpAngle(float a, float b, float t);
 
     void BuildSmoothTrail(
         double nowSec,
@@ -154,17 +149,6 @@ private:
     float smoothFrameDispDip_ = 0.0f;
     float morph_ = 0.0f;
     float trailVis_ = 0.0f;
-
-    float moveDirX_ = -0.43837f;
-    float moveDirY_ = -0.89879f;
-    float moveAngle_ = kRestAngleRad;
-    float renderAngle_ = kRestAngleRad;
-
-    // CW (+) / CCW (-) curvature tracking for winding-aware bloom recovery
-    float curveSpinSmooth_ = 0.0f;
-    float latchedSpin_ = 0.0f;
-    float recoverySpinPulse_ = 0.0f;
-    bool wasMorphedHigh_ = false;
 
     // Smooth auto-hide fade state [0..1]
     float idleFade_ = 1.0f;

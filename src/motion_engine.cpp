@@ -7,7 +7,6 @@ namespace fc {
 
 namespace {
 constexpr float kPi = 3.14159265358979323846f;
-constexpr float kTwoPi = 6.28318530717958647692f;
 constexpr float kShapeTransitionSec = 0.145f; // Crisp yet silky cross-shape morph duration
 
 struct Pt2 {
@@ -52,16 +51,6 @@ float MotionEngine::SmoothStep(float edge0, float edge1, float x) {
     return t * t * (3.0f - 2.0f * t);
 }
 
-float MotionEngine::WrapAngleDelta(float target, float current) {
-    float d = std::fmod(target - current + kPi, kTwoPi);
-    if (d < 0.0f) d += kTwoPi;
-    return d - kPi;
-}
-
-float MotionEngine::LerpAngle(float a, float b, float t) {
-    return a + WrapAngleDelta(b, a) * std::clamp(t, 0.0f, 1.0f);
-}
-
 void MotionEngine::Reset(float x, float y, double nowSec, float dpiScale, CursorShape shape) {
     (void)dpiScale;
     speedWindow_.clear();
@@ -80,12 +69,6 @@ void MotionEngine::Reset(float x, float y, double nowSec, float dpiScale, Cursor
     smoothFrameDispDip_ = 0.0f;
     morph_ = 0.0f;
     trailVis_ = 0.0f;
-    renderAngle_ = kRestAngleRad;
-    moveAngle_ = kRestAngleRad;
-    curveSpinSmooth_ = 0.0f;
-    latchedSpin_ = 0.0f;
-    recoverySpinPulse_ = 0.0f;
-    wasMorphedHigh_ = false;
     idleFade_ = 1.0f;
     shakeReversals_.clear();
     shakeDirX_ = 0;
@@ -487,16 +470,12 @@ MotionSnapshot MotionEngine::Step(
 
     // 2. Compute jitter-free velocity in logical DIPs/sec over sliding window
     float arcLenPx = 0.0f;
-    float netDx = 0.0f;
-    float netDy = 0.0f;
     if (speedWindow_.size() >= 2) {
         for (size_t i = 1; i < speedWindow_.size(); ++i) {
             arcLenPx += std::hypot(
                 speedWindow_[i].x - speedWindow_[i - 1].x,
                 speedWindow_[i].y - speedWindow_[i - 1].y);
         }
-        netDx = speedWindow_.back().x - speedWindow_.front().x;
-        netDy = speedWindow_.back().y - speedWindow_.front().y;
     }
 
     double idleSec = std::max(0.0, nowSec - lastMoveSec_);
@@ -516,36 +495,7 @@ MotionSnapshot MotionEngine::Step(
     smoothSpeedDip_ += (instSpeedDip - smoothSpeedDip_) * speedAlpha;
     if (smoothSpeedDip_ < 1.0f) smoothSpeedDip_ = 0.0f;
 
-    // 3. Update movement direction vector & track signed CW (+) / CCW (-) curvature
-    // Only engage direction tracking once moving cleanly past micro-aiming speed so resting arrows NEVER wobble!
-    float netDist = std::hypot(netDx, netDy);
-    float minTrackDist = 4.0f * dpiScale;
-    float minTrackSpeed = cfg.physicsMotionBlur ? 120.0f : (cfg.morphStartSpeed * 0.55f);
-    if (netDist > minTrackDist && smoothSpeedDip_ > minTrackSpeed) {
-        float prevMoveAng = moveAngle_;
-        float dirX = netDx / netDist;
-        float dirY = netDy / netDist;
-        float dirBlend = 1.0f - std::exp(-dt / 0.020f);
-        moveDirX_ += (dirX - moveDirX_) * dirBlend;
-        moveDirY_ += (dirY - moveDirY_) * dirBlend;
-        float len = std::hypot(moveDirX_, moveDirY_);
-        if (len > 1e-4f) {
-            moveDirX_ /= len;
-            moveDirY_ /= len;
-            moveAngle_ = std::atan2(moveDirY_, moveDirX_);
-
-            float dAng = WrapAngleDelta(moveAngle_, prevMoveAng);
-            float angVel = std::clamp(dAng / std::max(dt, 0.005f), -16.0f, 16.0f);
-            float normSpin = std::clamp(angVel / 6.5f, -1.0f, 1.0f);
-            float spinAlpha = 1.0f - std::exp(-dt / 0.045f);
-            curveSpinSmooth_ += (normSpin - curveSpinSmooth_) * spinAlpha;
-        }
-    } else {
-        curveSpinSmooth_ *= std::exp(-dt / 0.08f);
-    }
-
-    // 4. Velocity-driven OR Frame-Displacement Motion-Blur morph state
-    float prevMorph = morph_;
+    // 3. 速度或帧位移只控制形变程度，箭头始终保持静止时的朝向。
     float targetMorph = 0.0f;
     float maxPhysTrailLenPx = -1.0f; // < 0 means unbounded (classic duration mode)
 
@@ -584,34 +534,6 @@ MotionSnapshot MotionEngine::Step(
     if (morph_ < 0.0015f && targetMorph == 0.0f) morph_ = 0.0f;
     if (morph_ > 0.9985f && targetMorph == 1.0f) morph_ = 1.0f;
 
-    // Latch swipe winding direction ONLY during genuine high-speed morphed swipes (>= 0.35)
-    // so gentle left/right aiming NEVER produces unwanted wobble!
-    if (cfg.directionalRecovery) {
-        if (morph_ >= 0.35f) {
-            wasMorphedHigh_ = true;
-            if (std::abs(curveSpinSmooth_) > 0.12f) {
-                latchedSpin_ = std::clamp(
-                    latchedSpin_ * 0.55f + curveSpinSmooth_ * 0.85f,
-                    -1.0f, 1.0f);
-            }
-        }
-        if (wasMorphedHigh_ && morph_ < prevMorph && morph_ < 0.72f && std::abs(latchedSpin_) > 0.16f) {
-            recoverySpinPulse_ = latchedSpin_;
-            wasMorphedHigh_ = false;
-        }
-        if (morph_ <= 0.01f && targetMorph == 0.0f) {
-            latchedSpin_ *= std::exp(-dt / 0.10f);
-            if (std::abs(latchedSpin_) < 0.01f) latchedSpin_ = 0.0f;
-            wasMorphedHigh_ = false;
-        }
-        recoverySpinPulse_ *= std::exp(-dt / 0.13f);
-        if (std::abs(recoverySpinPulse_) < 0.008f) recoverySpinPulse_ = 0.0f;
-    } else {
-        latchedSpin_ = 0.0f;
-        recoverySpinPulse_ = 0.0f;
-        wasMorphedHigh_ = false;
-    }
-
     // Strictly suppress any trail before the cursor actually begins morphing
     float trailTarget = cfg.physicsMotionBlur
         ? SmoothStep(0.03f, 0.32f, morph_)
@@ -630,7 +552,7 @@ MotionSnapshot MotionEngine::Step(
         }
     }
 
-    // 5. Cross-shape smooth SDF morph state machine
+    // 4. 更新形态间的平滑切换。
     if (targetShape != currShape_) {
         if (targetShape == prevShape_ && shapeBlendRaw_ < 1.0f) {
             std::swap(prevShape_, currShape_);
@@ -654,32 +576,7 @@ MotionSnapshot MotionEngine::Step(
     float shapeEased = SmoothStep(0.0f, 1.0f, shapeBlendRaw_);
     float shapeBreathScale = 1.0f + 0.055f * std::sin(shapeEased * kPi) * (1.0f - morph_);
 
-    // 6. Rock-solid aiming orientation + CW/CCW winding-aware bloom recovery
-    // Keep arrow strictly locked to -116 deg until morph >= 0.14 so slow/micro moves NEVER wobble!
-    float orientBlend = SmoothStep(0.14f, 0.56f, morph_);
-    float spinOvershootRad = (cfg.directionalRecovery && morph_ < 0.45f)
-        ? (recoverySpinPulse_ * 0.22f * (1.0f - SmoothStep(0.0f, 0.45f, morph_)))
-        : 0.0f;
-    float targetRestAngle = kRestAngleRad + spinOvershootRad;
-    float desiredAngle = LerpAngle(targetRestAngle, moveAngle_, orientBlend);
-
-    float angleDelta = WrapAngleDelta(desiredAngle, renderAngle_);
-    if (cfg.directionalRecovery &&
-        (targetMorph < morph_ && morph_ > 0.14f && morph_ < 0.85f) &&
-        std::abs(latchedSpin_) > 0.22f &&
-        std::abs(angleDelta) > 1.75f) {
-        if (latchedSpin_ > 0.0f && angleDelta < 0.0f) {
-            angleDelta += kTwoPi;
-        } else if (latchedSpin_ < 0.0f && angleDelta > 0.0f) {
-            angleDelta -= kTwoPi;
-        }
-    }
-    float angleTau = (morph_ > 0.14f) ? 0.019f : 0.056f;
-    float angleAlpha = 1.0f - std::exp(-dt / angleTau);
-    renderAngle_ += angleDelta * angleAlpha;
-    renderAngle_ = WrapAngleDelta(renderAngle_, 0.0f);
-
-    // 7. Smooth Auto-Hide Idle Cursor fade (0% CPU while waiting and while hidden!)
+    // 5. 空闲时平滑隐藏指针。
     double nextAutoHideWakeSec = -1.0;
     bool fadeSettled = true;
     if (cfg.autoHideDelaySec >= 0.5f && showCursorShape && !IsAnimatedCursorShape(currShape_)) {
@@ -702,7 +599,7 @@ MotionSnapshot MotionEngine::Step(
         fadeSettled = true;
     }
 
-    // 8. Tactile click spring
+    // 6. 点击时的弹性反馈。
     float targetClickScale = (cfg.clickPulse && buttonDown_) ? 0.87f : 1.0f;
     const float kSpring = 420.0f;
     const float kDamp = 32.0f;
@@ -722,13 +619,13 @@ MotionSnapshot MotionEngine::Step(
         }
     }
 
-    // 9. Build smooth ribbon trail
+    // 7. 生成平滑的拖尾和粒子。
     BuildSmoothTrail(nowSec, dt, dpiScale, cfg, trailVis_, maxPhysTrailLenPx, frameDispPx, snap.trail);
     UpdateSparks(nowSec, dt, cfg, snap);
     prevFrameX_ = headX_;
     prevFrameY_ = headY_;
 
-    // 10. Compute tight AABB + trail-only AABB + Oriented Bounding Box (OBB)
+    // 8. 计算整体和拖尾的轴对齐包围盒，以及沿拖尾方向的包围盒。
     const float cursorPad = (cfg.arrowSize * 1.75f * std::max(1.0f, shakeScale_) + cfg.trailWidth + 20.0f) * dpiScale;
     float minX = headX_ - cursorPad;
     float minY = headY_ - cursorPad;
@@ -819,7 +716,6 @@ MotionSnapshot MotionEngine::Step(
     snap.headX = headX_;
     snap.headY = headY_;
     snap.morph = morph_;
-    snap.arrowAngle = renderAngle_;
     snap.speedDip = smoothSpeedDip_;
     if (cfg.slashEffect && snap.trail.size() >= 2) {
         snap.slash = SmoothStep(cfg.morphFullSpeed * 0.75f, cfg.morphFullSpeed * 2.75f, smoothSpeedDip_)
@@ -838,9 +734,6 @@ MotionSnapshot MotionEngine::Step(
     snap.prevShape = static_cast<int>(prevShape_);
     snap.currShape = static_cast<int>(currShape_);
     snap.shapeBlend = shapeEased;
-    snap.curveSpin = cfg.directionalRecovery
-        ? std::clamp(latchedSpin_ * std::sin(morph_ * kPi) + recoverySpinPulse_ * 0.5f, -1.0f, 1.0f)
-        : 0.0f;
     snap.masterOpacity = SmoothStep(0.0f, 1.0f, idleFade_);
     snap.minX = minX;
     snap.minY = minY;
@@ -853,8 +746,6 @@ MotionSnapshot MotionEngine::Step(
     snap.nextAutoHideWakeSec = nextAutoHideWakeSec;
 
     bool animatedShape = showCursorShape && (IsAnimatedCursorShape(currShape_) || IsAnimatedCursorShape(prevShape_));
-    bool angleSettled = std::abs(WrapAngleDelta(kRestAngleRad, renderAngle_)) < 0.004f;
-    bool spinSettled = (std::abs(recoverySpinPulse_) < 0.01f && std::abs(latchedSpin_) < 0.015f);
     bool shapeSettled = (shapeBlendRaw_ >= 1.0f);
     bool trailEmpty = snap.trail.empty();
     bool clickDone = (clickPulse == 0.0f && clickScale_ == 1.0f && !buttonDown_);
@@ -866,10 +757,8 @@ MotionSnapshot MotionEngine::Step(
                   trailEmpty &&
                   snap.sparks.empty() &&
                   shapeSettled &&
-                  spinSettled &&
                   fadeSettled &&
                   shakeSettled &&
-                  (!showCursorShape || angleSettled) &&
                   clickDone;
 
     return snap;

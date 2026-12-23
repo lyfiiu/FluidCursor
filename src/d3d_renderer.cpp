@@ -733,7 +733,6 @@ void D3DRenderer::FillConstantBuffer(
     cb.shapeState[0] = static_cast<float>(snap.prevShape);
     cb.shapeState[1] = static_cast<float>(snap.currShape);
     cb.shapeState[2] = snap.shapeBlend;
-    cb.shapeState[3] = snap.curveSpin;
 
     cb.variantParams[0] = static_cast<float>(static_cast<int>(cfg.cursorStyle));
     cb.variantParams[1] = static_cast<float>(static_cast<int>(cfg.trailStyle));
@@ -769,7 +768,7 @@ void D3DRenderer::FillConstantBuffer(
     cb.trailEdgeColor[2] = theme.trailEdge.b;
     cb.trailEdgeColor[3] = theme.trailEdge.a;
 
-    // Use the spline tangent rather than the cursor's lagging recovery angle.
+    // 刀光方向沿拖尾切线，独立于箭头朝向。
     if (cfg.slashEffect && snap.slash > 0.0f && nodeCount >= 2) {
         const float dx = snap.trail[0].x - snap.trail[1].x;
         const float dy = snap.trail[0].y - snap.trail[1].y;
@@ -1028,18 +1027,10 @@ bool D3DRenderer::RenderVerificationSheet(const std::wstring& outPngPath, const 
             snap.morph = m;
             snap.clickScale = 1.0f;
             snap.masterOpacity = 1.0f;
-            snap.curveSpin = (r == 0 && c == 1) ? 0.85f : ((r == 1 && c == 1) ? -0.85f : 0.0f);
-
-            const float travelAngle = -0.35f;
-            float orientBlend = std::clamp((m - 0.14f) / 0.42f, 0.0f, 1.0f);
-            orientBlend = orientBlend * orientBlend * (3.0f - 2.0f * orientBlend);
-            float delta = travelAngle - MotionEngine::kRestAngleRad;
-            while (delta > 3.14159265f) delta -= 6.2831853f;
-            while (delta < -3.14159265f) delta += 6.2831853f;
-            snap.arrowAngle = MotionEngine::kRestAngleRad + delta * orientBlend;
             snap.slash = (c == 3) ? 1.0f : (c == 2 ? 0.42f : 0.0f);
 
             if (m > 0.05f) {
+                const float travelAngle = -0.35f;
                 const float trailLen = (c == 1) ? 75.0f : (c == 2 ? 150.0f : 210.0f);
                 const float headR = (cfg.trailWidth * 0.5f) * dpi;
                 const int N = (cfg.trailStyle == TrailStyle::Beads) ? 14 : 64;
@@ -1202,7 +1193,6 @@ bool D3DRenderer::RenderShapesShowcase(const std::wstring& outPngPath, const App
         snap.headX = cx;
         snap.headY = cy;
         snap.morph = 0.0f;
-        snap.arrowAngle = MotionEngine::kRestAngleRad;
         snap.clickScale = 1.0f;
         snap.masterOpacity = 1.0f;
         if (r == 2) {
