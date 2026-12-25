@@ -1413,7 +1413,7 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
                 FillRoundRect(g, bg, x, y, w, h, Sf(10.0f));
                 DrawRoundRect(g, bd, x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, Sf(10.0f));
                 drawText(fc::i18n::Tr(L"Effects"), -1, &fBodyBold,
-                    Gdiplus::RectF(x + Sf(12.0f), y, w - Sf(58.0f), h), &sfLeft, &brPrimary);
+                    Gdiplus::RectF(x + Sf(12.0f), y, w - Sf(24.0f), h), &sfCenter, &brPrimary);
                 DrawPillToggle(g, x + w - Sf(46.0f), y + (h - Sf(20.0f)) * 0.5f, Sf(36.0f), Sf(20.0f),
                                currentEnabled_, isHover, pal);
                 break;
@@ -1434,7 +1434,7 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
                 DrawNavIcon(g, item.id, x + Sf(22.0f), y + h * 0.5f, Sf(16.0f), ic);
                 Gdiplus::SolidBrush tBr(sel ? pal.textPrimary : (isHover ? pal.textPrimary : pal.textSecondary));
                 drawText(labels[item.id], -1, sel ? &fBodyBold : &fBody,
-                    Gdiplus::RectF(x + Sf(38.0f), y, w - Sf(44.0f), h), &sfLeft, &tBr);
+                    Gdiplus::RectF(x + Sf(12.0f), y, w - Sf(24.0f), h), &sfCenter, &tBr);
                 break;
             }
 
@@ -1718,7 +1718,7 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
             DrawRoundRect(g, bd, x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, Sf(8.0f));
             const wchar_t* label = fc::i18n::Tr(L"Language");
             Gdiplus::SolidBrush tBr(languagePopupOpen_ || isHover ? pal.textPrimary : pal.textSecondary);
-            drawText(label, -1, &fBody, Gdiplus::RectF(x + Sf(8.0f), y, w - Sf(48.0f), h), &sfLeft, &tBr);
+            drawText(label, -1, &fBody, Gdiplus::RectF(x + Sf(8.0f), y, w - Sf(16.0f), h), &sfCenter, &tBr);
             Gdiplus::Pen arrow(languagePopupOpen_ ? pal.accent : pal.textSecondary, Sf(1.7f));
             arrow.SetLineCap(Gdiplus::LineCapRound, Gdiplus::LineCapRound, Gdiplus::DashCapRound);
             arrow.SetLineJoin(Gdiplus::LineJoinRound);
@@ -1755,7 +1755,7 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
                     else if (item.id == ACT_CHECK_UPDATES) txt = fc::i18n::Tr(L"Check for updates");
                     Gdiplus::SolidBrush tBr(isHover ? pal.textPrimary : pal.textSecondary);
                     drawText(txt, -1, &fBody,
-                        Gdiplus::RectF(x + Sf(12.0f), y, w - Sf(20.0f), h), &sfLeft, &tBr);
+                        Gdiplus::RectF(x + Sf(8.0f), y, w - Sf(16.0f), h), &sfCenter, &tBr);
                 }
                 break;
             }
