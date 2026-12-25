@@ -184,14 +184,18 @@ struct SettingsLayoutTest {
                         }
                     }
                     ++checks;
+                    const bool compactPopup = (popup.right - popup.left) <= ui.S(110);
+                    const bool centerAligned =
+                        std::abs((popup.top + popup.bottom) - (anchor.top + anchor.bottom)) <= 2;
                     if (!foundAnchor || !Positive(popup) || !Inside(popup, width, height) ||
                         !Inside(anchor, width, height) || !Positive(anchor) ||
-                        Overlap(popup, anchor)) {
+                        !compactPopup || !centerAligned) {
                         locatedPopup = true; // keep the independent text checks running
                         ++failures;
-                        std::fwprintf(stderr, L"Popup outside client or over language button: %hs, DPI %u, option %hs, bounds [%ld,%ld,%ld,%ld], button [%ld,%ld,%ld,%ld], client %dx%d\n",
+                        std::fwprintf(stderr, L"Popup outside client or invalid: %hs, DPI %u, option %hs, bounds [%ld,%ld,%ld,%ld], button [%ld,%ld,%ld,%ld], compact %d, centered %d, client %dx%d\n",
                                       id.c_str(), dpi, selection.c_str(), popup.left, popup.top, popup.right, popup.bottom,
-                                      anchor.left, anchor.top, anchor.right, anchor.bottom, width, height);
+                                      anchor.left, anchor.top, anchor.right, anchor.bottom, compactPopup, centerAligned,
+                                      width, height);
                     }
 
                     struct VisibleRow {
@@ -207,7 +211,7 @@ struct SettingsLayoutTest {
                         ++checks;
                         if (Empty(row)) continue;
                         if (!Positive(row) || !Inside(row, popup) || !Inside(row, width, height) ||
-                            !foundAnchor || !Inside(anchor, popup) && Overlap(row, anchor)) {
+                            !foundAnchor) {
                             ++failures;
                             std::fwprintf(stderr, L"Invalid popup row: %hs, DPI %u, option %hs, index %zu, row [%ld,%ld,%ld,%ld], popup [%ld,%ld,%ld,%ld], button [%ld,%ld,%ld,%ld]\n",
                                           id.c_str(), dpi, selection.c_str(), i, row.left, row.top, row.right, row.bottom,
@@ -246,10 +250,10 @@ struct SettingsLayoutTest {
                     }
                     const std::wstring header = i18n::Tr(L"Choose interface language");
                     const RECT content{
-                        popup.left + ui.S(8),
-                        popup.top + ui.S(8) + ui.S(30) + ui.S(4),
-                        popup.right - ui.S(8),
-                        popup.bottom - ui.S(8)
+                        popup.left + ui.S(4),
+                        popup.top + ui.S(4),
+                        popup.right - ui.S(4),
+                        popup.bottom - ui.S(4)
                     };
                     auto paintRows = [&](int scroll, bool requireHeader) {
                         bool sawHeader = false;
@@ -357,7 +361,7 @@ struct SettingsLayoutTest {
                             }
                         }
                     };
-                    paintRows(ui.languagePopupScroll_, true);
+                    paintRows(ui.languagePopupScroll_, false);
                     // A pure off-screen paint control for scrolling: do not
                     // call WndProc/input or callback paths just to move it.
                     if (options.size() > 2) {
