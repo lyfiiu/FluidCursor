@@ -27,7 +27,9 @@ namespace {
 constexpr wchar_t kSettingsClassName[] = L"FluidCursorSettingsWindowClass";
 constexpr int kClientWDip = 740;
 constexpr int kClientHDip = 620;
-constexpr int kRailWDip   = 172;
+// Keep the narrow rail wide enough for its right-facing language control.
+// The original 172-DIP rail left only 13 DIP between the button and divider.
+constexpr int kRailWDip   = 212;
 constexpr RECT kLanguageAnchorDip{ 12, 383, 160, 423 };
 constexpr int kLanguagePopupPadDip = 4;
 constexpr int kLanguagePopupHeaderDip = 0;
@@ -36,7 +38,7 @@ constexpr int kLanguagePopupRowDip = 30;
 constexpr int kLanguagePopupGapDip = 2;
 constexpr int kLanguagePopupSepHDip = 1;
 constexpr int kLanguagePopupMaxRows = 11;
-constexpr int kLanguagePopupWidthDip = 108;
+constexpr int kLanguagePopupWidthDip = 116;
 
 struct LanguagePopupMetrics {
     int pad;
@@ -54,6 +56,7 @@ struct LanguagePopupMetrics {
     int viewportMaxDip;
     int surfaceMaxDip;
     int scrollTrackDip;
+    int rightGapDip;
 };
 LanguagePopupMetrics GetLanguagePopupMetrics(float scale);
 int LanguagePopupViewport(const std::vector<SettingsUI::LanguageOption>& options, int width, int height,
@@ -1221,7 +1224,7 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
         Gdiplus::SolidBrush canvasBr(pal.canvasBg);
         g.FillRectangle(&canvasBr, 0, 0, W, H);
         Gdiplus::SolidBrush railBr(pal.railBg);
-        g.FillRectangle(&railBr, 0, 0, S(kRailWDip), H);
+        g.FillRectangle(&railBr, 0, 0, S(kRailWDip) - 1, H);
         Gdiplus::Pen divPen(pal.railDivider, 1.0f);
         g.DrawLine(&divPen, static_cast<float>(S(kRailWDip)), 0.0f, static_cast<float>(S(kRailWDip)), static_cast<float>(H));
 
@@ -1715,17 +1718,18 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
             DrawRoundRect(g, bd, x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, Sf(8.0f));
             const wchar_t* label = fc::i18n::Tr(L"Language");
             Gdiplus::SolidBrush tBr(languagePopupOpen_ || isHover ? pal.textPrimary : pal.textSecondary);
-            if (!languagePopupOpen_) {
-                drawText(label, -1, &fBody, Gdiplus::RectF(x + Sf(8.0f), y, w - Sf(42.0f), h), &sfLeft, &tBr);
-            }
+            drawText(label, -1, &fBody, Gdiplus::RectF(x + Sf(8.0f), y, w - Sf(48.0f), h), &sfLeft, &tBr);
             Gdiplus::Pen arrow(languagePopupOpen_ ? pal.accent : pal.textSecondary, Sf(1.7f));
             arrow.SetLineCap(Gdiplus::LineCapRound, Gdiplus::LineCapRound, Gdiplus::DashCapRound);
+            arrow.SetLineJoin(Gdiplus::LineJoinRound);
             const float cy = y + h * 0.5f;
-            const float shaftX = x + w - Sf(6.0f);
-            const float tipX = x + w - Sf(18.0f);
-            g.DrawLine(&arrow, shaftX, cy, tipX, cy);
-            g.DrawLine(&arrow, tipX, cy, tipX + Sf(4.5f), cy - Sf(4.5f));
-            g.DrawLine(&arrow, tipX, cy, tipX + Sf(4.5f), cy + Sf(4.5f));
+            const float tailX = x + w - Sf(20.0f);
+            const float tipX = x + w - Sf(6.0f);
+            Gdiplus::PointF shaft[] = { { tailX, cy }, { tipX, cy } };
+            Gdiplus::PointF wings[] = { { tipX - Sf(4.5f), cy - Sf(4.5f) }, { tipX, cy },
+                                        { tipX - Sf(4.5f), cy + Sf(4.5f) } };
+            g.DrawLines(&arrow, shaft, static_cast<INT>(std::size(shaft)));
+            g.DrawLines(&arrow, wings, static_cast<INT>(std::size(wings)));
             break;
         }
                 if (isPrimary) {
@@ -1805,27 +1809,73 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
                 const float rowY = static_cast<float>(ir.top);
                 const float rowW = static_cast<float>(ir.right - ir.left);
                 const float rowH = static_cast<float>(ir.bottom - ir.top);
+                if (selected || focused) {
+                    // Focus is a quieter inset border, drawn before the
+                    // persistent selected fill/border/checkmark, never after.
+                    Gdiplus::SolidBrush rowBr(focused ? pal.tileBg : pal.accentSoft);
+                    FillRoundRect(g, rowBr, rowX, rowY, rowW, rowH, Sf(6.0f));
+                    Gdiplus::Pen rowPen(focused ? pal.tileBorder : pal.accentBorder, static_cast<float>(m.border));
+                    DrawRoundRect(g, rowPen, rowX + m.border * 0.5f, rowY + m.border * 0.5f,
+                                  rowW - m.border, rowH - m.border, Sf(6.0f));
+                    if (selected && focused) {
+                        const int inset = m.border + m.margin;
+                        Gdiplus::Pen focusPen(pal.accentBorder, Sf(1.0f));
+                        DrawRoundRect(g, focusPen, rowX + inset + Sf(0.5f), rowY + inset + Sf(0.5f),
+                                      rowW - 2 * inset - Sf(1.0f), rowH - 2 * inset - Sf(1.0f), Sf(5.0f));
+                    }
+                }
                 if (selected) {
-                    Gdiplus::SolidBrush rowBr(pal.tileHover);
+                    // Repaint the selected shell after an inset focus ring;
+                    // neither hover nor keyboard focus can replace this badge.
+                    Gdiplus::SolidBrush rowBr(pal.accentSoft);
                     FillRoundRect(g, rowBr, rowX, rowY, rowW, rowH, Sf(6.0f));
-                    Gdiplus::Pen rowPen(pal.accentBorder, Sf(1.5f));
-                    DrawRoundRect(g, rowPen, rowX + Sf(0.75f), rowY + Sf(0.75f),
-                                  rowW - Sf(1.5f), rowH - Sf(1.5f), Sf(6.0f));
-                } else if (focused) {
-                    Gdiplus::SolidBrush rowBr(pal.tileBg);
-                    FillRoundRect(g, rowBr, rowX, rowY, rowW, rowH, Sf(6.0f));
-                    Gdiplus::Pen rowPen(pal.tileBorder, static_cast<float>(m.border));
+                    Gdiplus::Pen rowPen(pal.accentBorder, static_cast<float>(m.border));
                     DrawRoundRect(g, rowPen, rowX + m.border * 0.5f, rowY + m.border * 0.5f,
                                   rowW - m.border, rowH - m.border, Sf(6.0f));
                 }
-                Gdiplus::SolidBrush textBr(selected ? pal.accent : (focused ? pal.textPrimary : pal.textSecondary));
-                drawText(options[i].label.c_str(), -1, selected ? &fBodyBold : &fBody,
-                    Gdiplus::RectF(rowX + m.labelInset, rowY, rowW - m.labelInset * 2 - m.checkWidth, rowH),
-                    &sfLeft, &textBr);
+                Gdiplus::SolidBrush textBr(selected ? pal.textPrimary : (focused ? pal.textPrimary : pal.textSecondary));
+                const float textW = rowW - m.labelInset - m.margin - m.border;
+                const float textY = rowY + m.rowGap * 0.5f;
+                const float textH = rowH - m.rowGap;
+                const Gdiplus::RectF labelRect(rowX + m.labelInset, textY, textW, textH);
+                if (!selected) {
+                    drawText(options[i].label.c_str(), -1, &fBody, labelRect, &sfLeft, &textBr);
+                } else {
+                    Gdiplus::FontFamily family;
+                    fBody.GetFamily(&family);
+                    const float minimum = std::min(fBody.GetSize(), Sf(10.0f));
+                    Gdiplus::StringFormat fitted;
+                    fitted.SetAlignment(sfLeft.GetAlignment());
+                    fitted.SetLineAlignment(sfLeft.GetLineAlignment());
+                    fitted.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
+                    fitted.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap | Gdiplus::StringFormatFlagsLineLimit);
+                    const INT count = static_cast<INT>(wcslen(options[i].label.c_str()));
+                    auto sizeToFit = [&](float pointSize, Gdiplus::RectF& measured, int& chars, int& lines) {
+                        Gdiplus::Font candidate(&family, pointSize, fBody.GetStyle(), fBody.GetUnit());
+                        const Gdiplus::RectF probe(0.0f, 0.0f, 16384.0f, textH);
+                        g.MeasureString(options[i].label.c_str(), count, &candidate, probe, &fitted, &measured, &chars, &lines);
+                        return chars >= count && measured.Width <= textW - 0.5f && measured.Height <= textH + 0.5f;
+                    };
+                    float pointSize = fBody.GetSize();
+                    Gdiplus::RectF measured{};
+                    int chars = 0, lines = 0;
+                    bool fits = sizeToFit(pointSize, measured, chars, lines);
+                    while (!fits && pointSize > minimum) {
+                        pointSize = std::max(minimum, pointSize - 0.5f);
+                        fits = sizeToFit(pointSize, measured, chars, lines);
+                    }
+                    Gdiplus::Font candidate(&family, fits ? pointSize : minimum, fBody.GetStyle(), fBody.GetUnit());
+                    g.MeasureString(options[i].label.c_str(), count, &candidate, labelRect, &fitted, &measured, &chars, &lines);
+                    if (audit) {
+                        audit(options[i].label, { measured.X, measured.Y, measured.Width, measured.Height },
+                              fits && chars >= count && measured.Width > 0 && measured.Height > 0 && lines <= 1);
+                    }
+                    g.DrawString(options[i].label.c_str(), count, &candidate, labelRect, &fitted, &textBr);
+                }
                 if (selected) {
                     drawText(L"\u2713", -1, &fBodyBold,
-                        Gdiplus::RectF(rowX + rowW - m.labelInset - m.checkWidth, rowY,
-                                       static_cast<float>(m.checkWidth), rowH), &sfCenter, &brAccent);
+                        Gdiplus::RectF(rowX + rowW - m.margin - m.border - m.checkWidth, rowY + m.rowGap * 0.5f,
+                                       static_cast<float>(m.checkWidth), rowH - m.rowGap), &sfCenter, &brAccent);
                 }
             }
             g.Restore(clipped);
@@ -2217,16 +2267,18 @@ LanguagePopupMetrics GetLanguagePopupMetrics(float scale) {
     const int pad = px(kLanguagePopupPadDip);
     const int headerHeight = 0;
     const int headerGap = 0;
-    const int rowHeight = px(kLanguagePopupRowDip);
+    const int rowHeight = std::max(px(kLanguagePopupRowDip), static_cast<int>(std::ceil(12.0f * scale)));
     const int rowGap = px(kLanguagePopupGapDip);
     const int separatorHeight = px(kLanguagePopupSepHDip);
     const int margin = px(2);
-    const int labelInset = px(4);
+    const int labelInset = px(6);
     const int checkWidth = px(14);
+    const int scrollTrackDip = px(3);
+    const int rightGapDip = px(6);
     return { pad, headerHeight, headerGap, rowHeight, rowGap, separatorHeight,
              rowHeight + std::max(rowGap, separatorHeight), px(1), px(6),
              margin, labelInset, checkWidth, kClientHDip - 2 * kLanguagePopupPadDip,
-             kLanguagePopupWidthDip, px(2) };
+             kLanguagePopupWidthDip, scrollTrackDip, rightGapDip };
 }
 
 // Logical bounds are independent of the placement rule at the current DPI.
@@ -2235,14 +2287,13 @@ int LanguagePopupViewport(const std::vector<SettingsUI::LanguageOption>& options
                           const RECT& anchor, const LanguagePopupMetrics& m) {
     (void)width;
     (void)anchor;
-    const int minimumHeight = m.headerHeight + m.headerGap + m.rowHeight;
     const float scale = static_cast<float>(m.pad) / static_cast<float>(kLanguagePopupPadDip);
     const int dpiHeight = std::max(m.headerHeight + m.headerGap + m.rowHeight,
                                    static_cast<int>(lround(m.viewportMaxDip * scale)) - m.shadowOffset);
     const int heightCap = std::min(std::max(0, height - m.pad * 2 - m.shadowOffset), dpiHeight);
-    const int maxRows = std::max(1, (std::max(minimumHeight, heightCap) -
-        m.pad * 2 - m.headerHeight - m.headerGap - m.rowHeight - m.rowGap) / m.listStep);
-    const int rows = std::clamp(static_cast<int>(options.size()) - 1, 0, std::min(kLanguagePopupMaxRows, maxRows));
+    const int maximumByHeight = (heightCap - m.pad * 2 - m.listStep) / m.listStep;
+    const int maxRows = std::min(kLanguagePopupMaxRows, std::max(0, maximumByHeight));
+    const int rows = std::clamp(static_cast<int>(options.size()) - 1, 0, maxRows);
     return rows * m.listStep;
 }
 
@@ -2250,25 +2301,44 @@ RECT LanguagePopupSurface(const std::vector<SettingsUI::LanguageOption>& options
                           int width, int height, const RECT& anchor,
                           const LanguagePopupMetrics& m) {
     const int topLimit = m.pad + m.shadowOffset;
-    const int bottomLimit = height - m.pad - m.shadowOffset;
+    const int smallestHeight = m.pad * 2 + m.listStep;
     const float scale = static_cast<float>(m.pad) / static_cast<float>(kLanguagePopupPadDip);
-    const int surfaceWidth = std::clamp(static_cast<int>(std::lround(m.surfaceMaxDip * scale)),
+    int surfaceWidth = std::clamp(static_cast<int>(std::lround(m.surfaceMaxDip * scale)),
                                         m.checkWidth + m.labelInset + 2 * m.margin + 2 * m.pad,
                                         std::max(m.checkWidth + m.labelInset + 2 * m.margin + 2 * m.pad,
                                                  width - 2 * m.pad - m.shadowOffset));
-    const int surfaceHeight = m.pad * 2 + m.listStep +
-                              LanguagePopupViewport(options, width, height, anchor, m);
-    const int arrowInset = static_cast<int>(std::lround(20.0f * scale));
+    const int surfaceHeight = std::max(0, std::min(height - m.shadowOffset - topLimit,
+        m.pad * 2 + m.listStep + LanguagePopupViewport(options, width, height, anchor, m)));
+    const int gap = m.rightGapDip;
     const int centerY = anchor.top + (anchor.bottom - anchor.top) / 2;
-    RECT surface{ anchor.right - arrowInset - surfaceWidth, centerY - surfaceHeight / 2, 0, 0 };
+    RECT surface{ anchor.right + gap, centerY - surfaceHeight / 2, 0, 0 };
     surface.right = surface.left + surfaceWidth;
     surface.bottom = surface.top + surfaceHeight;
-    if (surface.right > width) ::OffsetRect(&surface, width - surface.right, 0);
-    if (surface.bottom > bottomLimit) ::OffsetRect(&surface, 0, bottomLimit - surface.bottom);
-    if (surface.left < 0) ::OffsetRect(&surface, -surface.left, 0);
-    if (surface.top < 0) ::OffsetRect(&surface, 0, -surface.top);
+    // If the right-side strip is exceptionally cramped, pull its left edge
+    // toward the button rather than moving the panel to the left or crossing
+    // the button. Never make a strip that cannot remain right of the button.
+    const int minimumWidth = m.border * 2 + m.rowHeight + m.scrollTrackDip;
+    if (surface.right > width) {
+        const int maxLeft = std::max<int>(anchor.right, width - minimumWidth);
+        if (maxLeft < width) {
+            const LONG newLeft = std::min<LONG>(std::max<LONG>(surface.left, anchor.right), static_cast<LONG>(maxLeft));
+            surface.left = newLeft;
+            surfaceWidth = std::max(0, std::min({ surfaceWidth,
+                                                 width - static_cast<int>(newLeft),
+                                                 width - static_cast<int>(anchor.right) }));
+            surface.right = newLeft + surfaceWidth;
+        } else {
+            const int railWidth = static_cast<int>(std::lround(kRailWDip * scale));
+            const int railsSpace = std::max(0, width - railWidth);
+            surfaceWidth = std::min(surfaceWidth, std::max(0, railsSpace - m.pad - m.shadowOffset));
+            surface.left = static_cast<LONG>(width - m.pad - m.shadowOffset - surfaceWidth);
+            surface.right = surface.left + surfaceWidth;
+        }
+    }
+    if (surface.bottom + m.shadowOffset > height) ::OffsetRect(&surface, 0, height - m.shadowOffset - surface.bottom);
     if (surface.top < topLimit) ::OffsetRect(&surface, 0, topLimit - surface.top);
-    if (surface.right > width) ::OffsetRect(&surface, width - surface.right, 0);
+    if (surface.top + smallestHeight > height) surface.top = std::max(0, height - smallestHeight);
+    if (surface.bottom > height && surface.top > 0) surface.top = std::max<int>(0, height - surface.bottom);
     return surface;
 }
 
@@ -2448,10 +2518,16 @@ LRESULT SettingsUI::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         const UINT command = (msg == WM_SYSCOMMAND) ? static_cast<UINT>(wParam & 0xFFF0u)
                                                     : static_cast<UINT>(wParam);
         if (msg == WM_SYSCOMMAND) {
-            if (command == SC_CLOSE) CloseLanguagePopup();
-            if (command == SC_CLOSE || command == SC_SIZE || command == SC_MOVE ||
-                command == SC_MINIMIZE || command == SC_MAXIMIZE || command == SC_RESTORE ||
-                command == SC_SCREENSAVE || command == SC_KEYMENU) return 0;
+            if (command == SC_CLOSE) {
+                CloseLanguagePopup();
+                return DefWindowProcW(hwnd, msg, wParam, lParam);
+            }
+            return (command == SC_SIZE || command == SC_MOVE || command == SC_MINIMIZE ||
+                    command == SC_MAXIMIZE || command == SC_RESTORE || command == SC_SCREENSAVE ||
+                    command == SC_KEYMENU) ? 0 : DefWindowProcW(hwnd, msg, wParam, lParam);
+        }
+        if (msg == WM_COMMAND && LOWORD(wParam) == IDCANCEL) {
+            CloseLanguagePopup();
             return DefWindowProcW(hwnd, msg, wParam, lParam);
         }
         if (msg == WM_SETFOCUS && GetCursorPos(&pt) && ScreenToClient(hwnd, &pt)) {
@@ -2471,11 +2547,46 @@ LRESULT SettingsUI::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             case VK_ESCAPE: if (msg == WM_KEYDOWN) CloseLanguagePopup(); break;
             case VK_UP: if (msg == WM_KEYDOWN) MoveLanguagePopupFocus(-1); break;
             case VK_DOWN: if (msg == WM_KEYDOWN) MoveLanguagePopupFocus(1); break;
-            case VK_HOME: if (msg == WM_KEYDOWN) MoveLanguagePopupFocus(-std::clamp(languagePopupFocus_, 0, static_cast<int>(LanguageOptions().size()))); break;
+            case VK_F4: {
+                if (msg == WM_KEYDOWN || (GetKeyState(VK_MENU) & 0x8000) == 0) break;
+                // Alt+F4 and the taskbar close command dismiss only the
+                // transient picker. Focus must be delivered to this HWND.
+                if (GetForegroundWindow() == hwnd || GetFocus() == hwnd) {
+                    CloseLanguagePopup();
+                }
+                return 0;
+            }
+            case VK_HOME: {
+                if (msg == WM_SYSKEYDOWN) break;
+                const int count = static_cast<int>(LanguageOptions().size());
+                if (count > 0) {
+                    languagePopupFocus_ = 0;
+                    languagePopupHover_ = -1;
+                    RECT client{};
+                    GetClientRect(hwnd, &client);
+                    if (client.right > client.left && client.bottom > client.top) {
+                        languagePopupScroll_ = ScrollPopupToFocus(LanguageOptions(), client.right, client.bottom,
+                            LanguagePopupAnchorHere(hitItems_, dpi_), GetLanguagePopupMetrics(Sf(1.0f)), 0, languagePopupScroll_);
+                    }
+                    RequestRepaint();
+                }
+                break;
+            }
             case VK_END: {
                 if (msg == WM_SYSKEYDOWN) break;
-                const int last = static_cast<int>(LanguageOptions().size()) - 1;
-                MoveLanguagePopupFocus(last - std::clamp(languagePopupFocus_, 0, std::max(0, last)));
+                const int count = static_cast<int>(LanguageOptions().size());
+                if (count > 0) {
+                    languagePopupFocus_ = count - 1;
+                    languagePopupHover_ = -1;
+                    RECT client{};
+                    GetClientRect(hwnd, &client);
+                    if (client.right > client.left && client.bottom > client.top) {
+                        languagePopupScroll_ = ScrollPopupToFocus(LanguageOptions(), client.right, client.bottom,
+                            LanguagePopupAnchorHere(hitItems_, dpi_), GetLanguagePopupMetrics(Sf(1.0f)),
+                            languagePopupFocus_, languagePopupScroll_);
+                    }
+                    RequestRepaint();
+                }
                 break;
             }
             case VK_RETURN: {
@@ -2494,7 +2605,8 @@ LRESULT SettingsUI::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         RECT client{};
         GetClientRect(hwnd, &client);
-        if (msg == WM_MOUSEMOVE || msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_LBUTTONDBLCLK) {
+        if (msg == WM_MOUSEMOVE || msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP ||
+            msg == WM_RBUTTONDBLCLK || msg == WM_LBUTTONDBLCLK) {
             pt = { static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam)) };
         } else if (msg == WM_MOUSELEAVE) {
             if (languagePopupHover_ != -1) {
@@ -2504,6 +2616,9 @@ LRESULT SettingsUI::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         } else if (msg == WM_MOUSEWHEEL) {
             if (!ScreenToClient(hwnd, &pt)) return 0;
+            // Wheel stays disabled while the picker is modal; move only
+            // through keyboard scrolling. Returning zero consumes it without
+            // moving a range control or changing the popup scroll position.
         } else {
             if (!GetCursorPos(&pt) || !ScreenToClient(hwnd, &pt)) return 0;
         }
@@ -2512,6 +2627,7 @@ LRESULT SettingsUI::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         const RECT anchor = LanguagePopupAnchorHere(hitItems_, dpi_);
         const LanguagePopupMetrics m = GetLanguagePopupMetrics(Sf(1.0f));
         const int found = PopupHitRow(options, client.right, client.bottom, anchor, m, popup, languagePopupScroll_, pt);
+        const bool overPopup = PtInRect(&popup, pt) != FALSE;
         if (msg == WM_MOUSEMOVE) {
             POINT screen{};
             if (GetCursorPos(&screen)) {
@@ -2546,30 +2662,35 @@ LRESULT SettingsUI::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 RequestRepaint();
             }
         } else if (msg == WM_LBUTTONDOWN) {
-            const bool overPopup = pt.x >= popup.left && pt.y >= popup.top && pt.y < popup.bottom;
             if (languagePopupHover_ != -1) {
                 languagePopupHover_ = -1;
                 RequestRepaint();
             }
             if (found >= 0) {
                 SelectLanguageOption(static_cast<size_t>(found));
-                if (!overPopup) {
-                    const DWORD scan = static_cast<DWORD>((lParam >> 16) & 0xFF);
-                    SendMessageW(hwnd, WM_KEYDOWN, VK_RETURN, 1 | (scan << 16));
-                }
+                return 0;
             }
-            else CloseLanguagePopup();
-            return overPopup ? 0 : DefWindowProcW(hwnd, msg, wParam, lParam);
+            if (overPopup) return 0;
+            CloseLanguagePopup();
+            // Let this click activate the underlying control, not a popup
+            // selection made while dismissing it.
+        } else if ((msg == WM_RBUTTONDOWN || msg == WM_RBUTTONDBLCLK) && !overPopup) {
+            CloseLanguagePopup();
+            // Forward the right-button click that dismissed the popup.
         }
-        if (msg == WM_LBUTTONUP || msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP ||
-               msg == WM_MOUSEWHEEL || msg == WM_MOUSELEAVE || msg == WM_MOUSEMOVE ||
+        if (msg == WM_RBUTTONUP) {
+            if (overPopup) return 0;
+            UINT hit = HTCAPTION;
+            if (LOWORD(DefWindowProcW(hwnd, WM_NCHITTEST, 0, lParam)) == HTCLIENT) hit = HTCLIENT;
+            return DefWindowProcW(hwnd, WM_NCLBUTTONUP, hit, lParam);
+        }
+        if (msg == WM_LBUTTONUP || msg == WM_MOUSEWHEEL || msg == WM_MOUSELEAVE || msg == WM_MOUSEMOVE ||
                msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK || msg == WM_SYSCHAR ||
                msg == WM_SYSKEYUP || msg == WM_MBUTTONDOWN || msg == WM_MBUTTONUP ||
                msg == WM_XBUTTONDOWN || msg == WM_XBUTTONUP || msg == WM_MOUSEHWHEEL ||
                msg == WM_IME_CHAR) return 0;
         if (msg == WM_KEYUP && wParam != VK_ESCAPE) return 0;
         if (msg == WM_LBUTTONDBLCLK) return 0;
-        if (msg == WM_LBUTTONDOWN) return 0;
         return DefWindowProcW(hwnd, msg, wParam, lParam);
     }
     switch (msg) {
