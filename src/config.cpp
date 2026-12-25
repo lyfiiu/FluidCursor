@@ -482,6 +482,7 @@ AppConfig MakePresetTemplate(ThemePreset p) {
         t.cursorStyle      = CursorStyle::Skydive;
         t.trailStyle       = TrailStyle::Comet;
         t.morphAnimation   = MorphAnimStyle::Grow;
+        t.realInvertCursor = false;
         t.speedColors      = false;
         t.slashEffect      = false;
         t.sparkParticles   = false;
@@ -505,6 +506,7 @@ AppConfig MakePresetTemplate(ThemePreset p) {
         t.cursorStyle      = CursorStyle::Skydive;
         t.trailStyle       = TrailStyle::Comet;
         t.morphAnimation   = MorphAnimStyle::Grow;
+        t.realInvertCursor = false;
         t.speedColors      = true;
         t.slashEffect      = true;
         t.sparkParticles   = true;
@@ -528,6 +530,7 @@ AppConfig MakePresetTemplate(ThemePreset p) {
         t.cursorStyle      = CursorStyle::PaperPlane;
         t.trailStyle       = TrailStyle::Fluid;
         t.morphAnimation   = MorphAnimStyle::Spin;
+        t.realInvertCursor = false;
         t.speedColors      = true;
         t.slashEffect      = true;
         t.sparkParticles   = true;
@@ -551,6 +554,7 @@ AppConfig MakePresetTemplate(ThemePreset p) {
         t.cursorStyle      = CursorStyle::Classic;
         t.trailStyle       = TrailStyle::Minimal;
         t.morphAnimation   = MorphAnimStyle::Grow;
+        t.realInvertCursor = false;
         t.speedColors      = false;
         t.slashEffect      = false;
         t.sparkParticles   = false;
@@ -572,26 +576,26 @@ AppConfig MakePresetTemplate(ThemePreset p) {
 
     case ThemePreset::Invert:
         t.cursorStyle      = CursorStyle::Skydive;
-        t.trailStyle       = TrailStyle::Comet;
-        t.morphAnimation   = MorphAnimStyle::Grow;
-        t.speedColors      = true;
+        t.trailStyle       = TrailStyle::Minimal;
+        t.morphAnimation   = MorphAnimStyle::Spin;
+        t.realInvertCursor = true;
+        t.speedColors      = false;
         t.slashEffect      = false;
         t.sparkParticles   = false;
         t.physicsMotionBlur = false;
         t.clickPulse       = true;
         t.arrowSize        = 22.0f;
-        t.trailWidth       = 10.5f;
-        t.trailDurationMs  = 170.0f;
-        t.trailOpacity     = 0.48f;
-        t.glowStrength     = 0.30f;
-        t.morphStartSpeed  = 240.0f;
-        t.morphInMs        = 75.0f;
-        t.morphOutMs       = 135.0f;
+        t.trailWidth       = 16.0f;
+        t.trailDurationMs  = 145.0f;
+        t.trailOpacity     = 0.46f;
+        t.glowStrength     = 0.14f;
+        t.morphStartSpeed  = 260.0f;
+        t.morphInMs        = 70.0f;
+        t.morphOutMs       = 125.0f;
         t.maxTrailNodes    = 48;
-        t.realInvertCursor = true;
-        t.customColorHex   = "#2E3545";
+        t.customColorHex   = "#1E222B";
         t.customAccentHex  = "#FFFFFF";
-        t.customTrailHex   = "#EBF2FF";
+        t.customTrailHex   = "#3D4454";
         break;
 
     case ThemePreset::Custom:
@@ -979,7 +983,6 @@ void ConfigManager::ResetToDefaults() {
     auto lang = config_.language;
     config_ = AppConfig{};
     config_.language = std::move(lang);
-    config_.ApplyPreset(ThemePreset::Skydive);
     ClampConfig(config_);
     Save();
     TouchWriteTime();

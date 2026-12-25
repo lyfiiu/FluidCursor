@@ -523,8 +523,8 @@ void MotionEngine::StepInto(
         const float targetShakeScale = shakeActive ? 2.45f : 1.0f;
         const float shakeTau = shakeActive ? 0.065f : 0.135f;
         shakeScale_ += (targetShakeScale - shakeScale_) * (1.0f - std::exp(-dt / shakeTau));
-        if (!shakeActive && std::abs(shakeScale_ - 1.0f) < 0.004f) {
-            shakeScale_ = 1.0f;
+        if (std::abs(shakeScale_ - targetShakeScale) < 0.004f) {
+            shakeScale_ = targetShakeScale;
         }
     } else {
         shakeReversals_.clear();
@@ -839,7 +839,8 @@ void MotionEngine::StepInto(
     prevFrameY_ = headY_;
 
     // 10. Compute tight AABB + trail-only AABB + Oriented Bounding Box (OBB)
-    const float cursorPad = (cfg.arrowSize * 1.75f * std::max(1.0f, shakeScale_) + cfg.trailWidth + 20.0f) * dpiScale;
+    const float breathExtraDip = cfg.breathingEffect ? 12.0f : 0.0f;
+    const float cursorPad = (cfg.arrowSize * 1.75f * std::max(1.0f, shakeScale_) + cfg.trailWidth + 20.0f + breathExtraDip) * dpiScale;
     float minX = headX_ - cursorPad;
     float minY = headY_ - cursorPad;
     float maxX = headX_ + cursorPad;
@@ -937,7 +938,12 @@ void MotionEngine::StepInto(
     }
     // The closing fingers provide press feedback. Keep the palm fixed even
     // during a quick reversal, and retain the click ripple for both hands.
-    const float normalScale = clickScale_ * shapeBreathScale;
+    // Subtle gentle scale pulse when breathing glow is enabled and resting
+    const float restBreathWave = (cfg.breathingEffect && showCursorShape && morph_ < 0.08f)
+        ? (0.5f + 0.5f * std::sin(snap.timeSec * 2.4f)) * (1.0f - SmoothStep(0.0f, 0.08f, morph_))
+        : 0.0f;
+    const float restBreathScale = 1.0f + 0.036f * restBreathWave;
+    const float normalScale = clickScale_ * shapeBreathScale * restBreathScale;
     auto scaleFor = [normalScale](CursorShape s) {
         return (s == CursorShape::Grab || s == CursorShape::Grabbing) ? 1.0f : normalScale;
     };
@@ -963,7 +969,7 @@ void MotionEngine::StepInto(
     snap.nextAutoHideWakeSec = nextAutoHideWakeSec;
 
     bool animatedShape = showCursorShape && (IsAnimatedCursorShape(currShape_) || IsAnimatedCursorShape(prevShape_));
-    if (cfg.breathingEffect && showCursorShape && snap.masterOpacity > 0.01f) {
+    if (cfg.breathingEffect && snap.masterOpacity > 0.01f) {
         animatedShape = true;
     }
     bool angleSettled = std::abs(WrapAngleDelta(kRestAngleRad, renderAngle_)) < 0.004f;

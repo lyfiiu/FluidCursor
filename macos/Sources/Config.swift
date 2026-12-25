@@ -1,7 +1,7 @@
 import Foundation
 import simd
 
-enum ThemePreset: String, CaseIterable {
+enum ThemePreset: String, CaseIterable, Codable {
     case mist, skydive, obsidian, pure
     case neon, aurora, ember, cyber, prism, nebula
 
@@ -44,7 +44,7 @@ func clampf(_ v: Float, _ lo: Float, _ hi: Float) -> Float {
     return Swift.min(Swift.max(v, lo), hi)
 }
 
-struct AppConfig {
+struct AppConfig: Codable {
     var preset: ThemePreset = .mist
     var arrowSize: Float = 22.0
     var trailWidth: Float = 10.5
@@ -277,11 +277,16 @@ final class ConfigStore {
     }
 
     func load() -> AppConfig {
-        var c = AppConfig()
+        let c = AppConfig()
         guard let data = try? Data(contentsOf: ConfigStore.fileURL),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return c
         }
+        return Self.decode(obj)
+    }
+
+    static func decode(_ obj: [String: Any]) -> AppConfig {
+        var c = AppConfig()
         if let p = obj["preset"] as? String, let preset = ThemePreset(rawValue: p.lowercased()) {
             c.preset = preset
         }

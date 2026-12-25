@@ -82,6 +82,9 @@ public:
     // Emergency restore safe to call from crash/exit/guardian handlers
     static void EmergencyRestoreSystemCursors();
 
+    // Immediately restore native Windows cursors (e.g. if overlay presentation fails)
+    void ForceRestoreNativeSlots();
+
     // Returns true if current process is running with genuine Windows UIAccess (ZBID_UIACCESS)
     static bool IsCurrentProcessUIAccess();
 
@@ -147,6 +150,7 @@ private:
     HCURSOR grabCursor_ = nullptr;
     CursorShape cachedGrab_ = CursorShape::Count;
     ULONGLONG grabCacheUntil_ = 0;
+    ULONGLONG lastAppCursorMs_ = 0;
     HCURSOR blankCheckCursor_ = nullptr;
     CursorShape cachedBlankSlot_ = CursorShape::Count;
     ULONGLONG blankCheckUntil_ = 0;

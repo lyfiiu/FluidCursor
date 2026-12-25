@@ -11,15 +11,22 @@
 #pragma comment(linker, "/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='amd64' publicKeyToken='6595b64144ccf1df' language='*'\"")
 
 #include <Windows.h>
+#include <objbase.h>
+#include <ole2.h>
+#include <oleauto.h>
+#include <bcrypt.h>
 #include <dwmapi.h>
 #include <shellapi.h>
-#include <objbase.h>
+#include <shlobj.h>
+#include <shldisp.h>
+#include <exdisp.h>
 #include <timeapi.h>
 #include <winhttp.h>
 
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <sstream>
@@ -45,6 +52,7 @@ using namespace fc;
 
 constexpr UINT WM_APP_UPDATE_TRAY      = WM_APP + 20;
 constexpr UINT WM_APP_OPEN_SETTINGS    = WM_APP + 23;
+constexpr UINT WM_APP_UPDATE_STATE     = WM_APP + 24;
 
 struct HardwareCursorVisualKey {
     ThemePreset preset = ThemePreset::Mist;
@@ -54,7 +62,6 @@ struct HardwareCursorVisualKey {
     int arrowOpacityPct = 94;
     int glowStrengthPct = 18;
     int scalePct = 100;
-    bool realInvertCursor = false;
     std::string customColorHex;
     std::string customAccentHex;
     std::string customTrailHex;
@@ -67,7 +74,6 @@ struct HardwareCursorVisualKey {
                arrowOpacityPct == o.arrowOpacityPct &&
                glowStrengthPct == o.glowStrengthPct &&
                scalePct == o.scalePct &&
-               realInvertCursor == o.realInvertCursor &&
                customColorHex == o.customColorHex &&
                customAccentHex == o.customAccentHex &&
                customTrailHex == o.customTrailHex;
@@ -84,7 +90,6 @@ HardwareCursorVisualKey MakeHardwareCursorKey(const AppConfig& cfg, float effect
     k.arrowOpacityPct = static_cast<int>(std::lround(cfg.arrowOpacity * 100.0f));
     k.glowStrengthPct = static_cast<int>(std::lround(cfg.glowStrength * 100.0f));
     k.scalePct = static_cast<int>(std::lround(effectiveScale * 100.0f));
-    k.realInvertCursor = cfg.realInvertCursor;
     k.customColorHex = cfg.customColorHex;
     k.customAccentHex = cfg.customAccentHex;
     k.customTrailHex = cfg.customTrailHex;
@@ -142,25 +147,98 @@ bool IsVersionNewer(const std::string& remoteTag, const std::string& localVer) {
     return false;
 }
 
-bool FetchLatestGitHubReleaseTag(std::string& outTag) {
-    outTag.clear();
+struct ReleaseAssetInfo {
+    std::string tag;
+    std::string downloadUrl;
+    std::string sha256Hex;
+    std::string checksumUrl;
+    bool draft = false;
+    bool prerelease = false;
+};
+
+std::wstring Utf8ToWideStr(const std::string& utf8) {
+    if (utf8.empty()) return {};
+    int len = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, nullptr, 0);
+    if (len <= 1) return {};
+    std::wstring out(static_cast<size_t>(len - 1), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, out.data(), len);
+    return out;
+}
+
+bool ExtractJsonStringNear(const std::string& json, size_t startPos, size_t endPos, const char* key, std::string& out) {
+    out.clear();
+    std::string needle = std::string("\"") + key + "\"";
+    size_t pos = json.find(needle, startPos);
+    if (pos == std::string::npos || pos >= endPos) return false;
+    pos = json.find(':', pos + needle.size());
+    if (pos == std::string::npos || pos >= endPos) return false;
+    ++pos;
+    while (pos < endPos && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\r' || json[pos] == '\n')) ++pos;
+    if (pos >= endPos || json[pos] != '"') return false;
+    ++pos;
+    std::string val;
+    while (pos < endPos && json[pos] != '"') {
+        if (json[pos] == '\\' && pos + 1 < endPos) {
+            ++pos;
+            if (json[pos] == '/' || json[pos] == '\\' || json[pos] == '"') val.push_back(json[pos]);
+        } else {
+            val.push_back(json[pos]);
+        }
+        ++pos;
+    }
+    if (pos >= endPos) return false;
+    out = std::move(val);
+    return !out.empty();
+}
+
+bool ExtractJsonBoolNear(const std::string& json, size_t startPos, size_t endPos, const char* key, bool& out) {
+    std::string needle = std::string("\"") + key + "\"";
+    size_t pos = json.find(needle, startPos);
+    if (pos == std::string::npos || pos >= endPos) return false;
+    pos = json.find(':', pos + needle.size());
+    if (pos == std::string::npos || pos >= endPos) return false;
+    ++pos;
+    while (pos < endPos && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\r' || json[pos] == '\n')) ++pos;
+    if (json.compare(pos, 4, "true") == 0) { out = true; return true; }
+    if (json.compare(pos, 5, "false") == 0) { out = false; return true; }
+    return false;
+}
+
+bool HttpGetHttpsBytes(const std::wstring& url, size_t maxBytes, std::vector<uint8_t>& outBytes, const wchar_t* extraHeader = nullptr) {
+    outBytes.clear();
+    URL_COMPONENTSW uc{};
+    uc.dwStructSize = sizeof(uc);
+    wchar_t hostBuf[256]{};
+    wchar_t pathBuf[2048]{};
+    uc.lpszHostName = hostBuf;
+    uc.dwHostNameLength = static_cast<DWORD>(std::size(hostBuf));
+    uc.lpszUrlPath = pathBuf;
+    uc.dwUrlPathLength = static_cast<DWORD>(std::size(pathBuf));
+    if (!WinHttpCrackUrl(url.c_str(), static_cast<DWORD>(url.size()), 0, &uc) ||
+        uc.nScheme != INTERNET_SCHEME_HTTPS || uc.dwHostNameLength == 0) {
+        return false;
+    }
+
     HINTERNET hSession = WinHttpOpen(
-        L"FluidCursor/1.5",
+        L"FluidCursor-Updater/2.1",
         WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
         WINHTTP_NO_PROXY_NAME,
         WINHTTP_NO_PROXY_BYPASS,
         0);
     if (!hSession) return false;
 
-    WinHttpSetTimeouts(hSession, 4000, 4000, 5000, 5000);
-    HINTERNET hConnect = WinHttpConnect(hSession, L"api.github.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
+    DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
+    WinHttpSetOption(hSession, WINHTTP_OPTION_REDIRECT_POLICY, &redirectPolicy, sizeof(redirectPolicy));
+    WinHttpSetTimeouts(hSession, 8000, 8000, 15000, 45000);
+
+    HINTERNET hConnect = WinHttpConnect(hSession, hostBuf, uc.nPort ? uc.nPort : INTERNET_DEFAULT_HTTPS_PORT, 0);
     if (!hConnect) {
         WinHttpCloseHandle(hSession);
         return false;
     }
 
     HINTERNET hRequest = WinHttpOpenRequest(
-        hConnect, L"GET", L"/repos/lyfiiu/FluidCursor/releases/latest",
+        hConnect, L"GET", pathBuf[0] ? pathBuf : L"/",
         nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
     if (!hRequest) {
         WinHttpCloseHandle(hConnect);
@@ -169,8 +247,9 @@ bool FetchLatestGitHubReleaseTag(std::string& outTag) {
     }
 
     bool ok = false;
-    const wchar_t* headers = L"Accept: application/vnd.github+json\r\n";
-    if (WinHttpSendRequest(hRequest, headers, static_cast<DWORD>(-1), WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+    if (WinHttpSendRequest(hRequest, extraHeader ? extraHeader : WINHTTP_NO_ADDITIONAL_HEADERS,
+                           extraHeader ? static_cast<DWORD>(-1) : 0,
+                           WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
         WinHttpReceiveResponse(hRequest, nullptr)) {
         DWORD statusCode = 0;
         DWORD statusSize = sizeof(statusCode);
@@ -178,26 +257,21 @@ bool FetchLatestGitHubReleaseTag(std::string& outTag) {
             hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
             WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &statusSize, WINHTTP_NO_HEADER_INDEX);
         if (statusCode == 200) {
-            std::string body;
+            ok = true;
             DWORD avail = 0;
-            while (WinHttpQueryDataAvailable(hRequest, &avail) && avail > 0 && body.size() < 65536) {
-                std::string chunk(avail, '\0');
-                DWORD read = 0;
-                if (!WinHttpReadData(hRequest, chunk.data(), avail, &read) || read == 0) break;
-                chunk.resize(read);
-                body += chunk;
-            }
-            size_t pos = body.find("\"tag_name\"");
-            if (pos != std::string::npos) {
-                pos = body.find(':', pos + 10);
-                if (pos != std::string::npos) {
-                    size_t q1 = body.find('"', pos + 1);
-                    size_t q2 = (q1 != std::string::npos) ? body.find('"', q1 + 1) : std::string::npos;
-                    if (q1 != std::string::npos && q2 != std::string::npos) {
-                        outTag = body.substr(q1 + 1, q2 - q1 - 1);
-                        ok = !outTag.empty();
-                    }
+            while (WinHttpQueryDataAvailable(hRequest, &avail) && avail > 0) {
+                if (outBytes.size() + avail > maxBytes) {
+                    ok = false;
+                    break;
                 }
+                size_t prev = outBytes.size();
+                outBytes.resize(prev + avail);
+                DWORD read = 0;
+                if (!WinHttpReadData(hRequest, outBytes.data() + prev, avail, &read) || read == 0) {
+                    outBytes.resize(prev);
+                    break;
+                }
+                outBytes.resize(prev + read);
             }
         }
     }
@@ -205,7 +279,227 @@ bool FetchLatestGitHubReleaseTag(std::string& outTag) {
     WinHttpCloseHandle(hRequest);
     WinHttpCloseHandle(hConnect);
     WinHttpCloseHandle(hSession);
+    return ok && !outBytes.empty();
+}
+
+bool ComputeSha256Hex(const uint8_t* data, size_t len, std::string& outHex) {
+    outHex.clear();
+    BCRYPT_ALG_HANDLE hAlg = nullptr;
+    BCRYPT_HASH_HANDLE hHash = nullptr;
+    if (BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) != 0) return false;
+    DWORD objLen = 0, cbData = 0, hashLen = 0;
+    bool ok = false;
+    if (BCryptGetProperty(hAlg, BCRYPT_OBJECT_LENGTH, reinterpret_cast<PUCHAR>(&objLen), sizeof(objLen), &cbData, 0) == 0 &&
+        BCryptGetProperty(hAlg, BCRYPT_HASH_LENGTH, reinterpret_cast<PUCHAR>(&hashLen), sizeof(hashLen), &cbData, 0) == 0 &&
+        hashLen == 32) {
+        std::vector<UCHAR> obj(objLen);
+        std::vector<UCHAR> digest(hashLen);
+        if (BCryptCreateHash(hAlg, &hHash, obj.data(), objLen, nullptr, 0, 0) == 0) {
+            if (BCryptHashData(hHash, const_cast<PUCHAR>(data), static_cast<ULONG>(len), 0) == 0 &&
+                BCryptFinishHash(hHash, digest.data(), hashLen, 0) == 0) {
+                static constexpr char kHex[] = "0123456789abcdef";
+                outHex.reserve(64);
+                for (UCHAR b : digest) {
+                    outHex.push_back(kHex[b >> 4]);
+                    outHex.push_back(kHex[b & 0xF]);
+                }
+                ok = true;
+            }
+            BCryptDestroyHash(hHash);
+        }
+    }
+    BCryptCloseAlgorithmProvider(hAlg, 0);
     return ok;
+}
+
+bool NormalizeSha256(const std::string& raw, std::string& outHex) {
+    std::string s = raw;
+    if (s.size() >= 7 && _strnicmp(s.c_str(), "sha256:", 7) == 0) {
+        s = s.substr(7);
+    }
+    if (s.size() != 64) return false;
+    for (char& c : s) {
+        if (c >= 'A' && c <= 'F') c = static_cast<char>(c - 'A' + 'a');
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+    }
+    outHex = std::move(s);
+    return true;
+}
+
+bool FetchLatestGitHubReleaseInfo(ReleaseAssetInfo& out) {
+    out = {};
+    std::vector<uint8_t> raw;
+    if (!HttpGetHttpsBytes(
+            L"https://api.github.com/repos/lyfiiu/FluidCursor/releases/latest",
+            1024 * 1024, raw, L"Accept: application/vnd.github+json\r\n")) {
+        return false;
+    }
+    std::string body(reinterpret_cast<const char*>(raw.data()), raw.size());
+    size_t assetsPos = body.find("\"assets\"");
+    size_t headerEnd = (assetsPos != std::string::npos) ? assetsPos : body.size();
+    if (!ExtractJsonStringNear(body, 0, headerEnd, "tag_name", out.tag)) return false;
+    ExtractJsonBoolNear(body, 0, headerEnd, "draft", out.draft);
+    ExtractJsonBoolNear(body, 0, headerEnd, "prerelease", out.prerelease);
+
+    auto findAsset = [&](const char* assetName, std::string& outUrl, std::string& outDigest) {
+        if (assetsPos == std::string::npos) return;
+        std::string needle = std::string("\"name\":\"") + assetName + "\"";
+        size_t pos = body.find(needle, assetsPos);
+        if (pos == std::string::npos) {
+            needle = std::string("\"name\": \"") + assetName + "\"";
+            pos = body.find(needle, assetsPos);
+        }
+        if (pos == std::string::npos) return;
+        size_t nextObj = body.find("\"uploader\"", pos);
+        size_t dlPos = body.find("\"browser_download_url\"", pos);
+        size_t endLimit = (dlPos != std::string::npos) ? std::min(body.size(), dlPos + 512) : std::min(body.size(), pos + 4096);
+        if (nextObj != std::string::npos && nextObj < endLimit && dlPos != std::string::npos && dlPos > nextObj) {
+            endLimit = std::min(body.size(), dlPos + 512);
+        }
+        ExtractJsonStringNear(body, pos, endLimit, "browser_download_url", outUrl);
+        std::string dig;
+        if (ExtractJsonStringNear(body, pos, endLimit, "digest", dig)) {
+            NormalizeSha256(dig, outDigest);
+        }
+    };
+
+    findAsset("FluidCursor-win64-portable.zip", out.downloadUrl, out.sha256Hex);
+    std::string unusedDigest;
+    findAsset("SHA256SUMS.txt", out.checksumUrl, unusedDigest);
+
+    // Fallback: parse SHA256SUMS.txt if GitHub API omitted asset.digest
+    if (out.sha256Hex.empty() && !out.checksumUrl.empty()) {
+        std::vector<uint8_t> sumBytes;
+        if (HttpGetHttpsBytes(Utf8ToWideStr(out.checksumUrl), 65536, sumBytes)) {
+            std::string sumTxt(reinterpret_cast<const char*>(sumBytes.data()), sumBytes.size());
+            std::istringstream iss(sumTxt);
+            std::string line;
+            while (std::getline(iss, line)) {
+                if (line.find("FluidCursor-win64-portable.zip") == std::string::npos) continue;
+                std::istringstream ls(line);
+                std::string tok;
+                while (ls >> tok) {
+                    if (NormalizeSha256(tok, out.sha256Hex)) break;
+                }
+                if (!out.sha256Hex.empty()) break;
+            }
+        }
+    }
+    return true;
+}
+
+bool VerifyStagedExeProductName(const std::wstring& exePath) {
+    DWORD handle = 0;
+    DWORD sz = GetFileVersionInfoSizeW(exePath.c_str(), &handle);
+    if (sz == 0) return false;
+    std::vector<BYTE> buf(sz);
+    if (!GetFileVersionInfoW(exePath.c_str(), 0, sz, buf.data())) return false;
+    struct LangCp { WORD lang, cp; };
+    LangCp* trans = nullptr;
+    UINT transLen = 0;
+    wchar_t subBlock[128]{};
+    if (VerQueryValueW(buf.data(), L"\\VarFileInfo\\Translation", reinterpret_cast<void**>(&trans), &transLen) &&
+        trans && transLen >= sizeof(LangCp)) {
+        std::swprintf(subBlock, 128, L"\\StringFileInfo\\%04x%04x\\ProductName", trans[0].lang, trans[0].cp);
+    } else {
+        wcscpy_s(subBlock, L"\\StringFileInfo\\040904b0\\ProductName");
+    }
+    wchar_t* prod = nullptr;
+    UINT prodLen = 0;
+    return VerQueryValueW(buf.data(), subBlock, reinterpret_cast<void**>(&prod), &prodLen) &&
+           prod && wcscmp(prod, L"FluidCursor") == 0;
+}
+
+bool IsDirectoryWritable(const std::wstring& dir) {
+    std::wstring probe = dir + L"\\.fc_write_probe_" + std::to_wstring(GetCurrentProcessId());
+    HANDLE h = CreateFileW(probe.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    CloseHandle(h);
+    return true;
+}
+
+int RunApplyUpdateHelper(DWORD parentPid, const std::wstring& stageDir, const std::wstring& targetDir) {
+    namespace fs = std::filesystem;
+    if (parentPid != 0) {
+        HANDLE hParent = OpenProcess(SYNCHRONIZE, FALSE, parentPid);
+        if (hParent) {
+            WaitForSingleObject(hParent, 15000);
+            CloseHandle(hParent);
+        }
+    }
+
+    const fs::path srcRoot(stageDir);
+    const fs::path dstRoot(targetDir);
+    const fs::path srcExe = srcRoot / L"FluidCursor.exe";
+    const fs::path dstExe = dstRoot / L"FluidCursor.exe";
+
+    if (!fs::exists(srcExe) || !VerifyStagedExeProductName(srcExe.wstring())) {
+        return 2;
+    }
+
+    // Wait for cursor guardian to release FluidCursor.exe mapping
+    for (int attempt = 0; attempt < 40; ++attempt) {
+        HANDLE h = CreateFileW(dstExe.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h != INVALID_HANDLE_VALUE) {
+            CloseHandle(h);
+            break;
+        }
+        Sleep(200);
+    }
+
+    const fs::path backupDir = dstRoot / (L".backup-" + std::to_wstring(GetTickCount64()));
+    std::error_code ec;
+    fs::create_directories(backupDir, ec);
+
+    std::vector<std::pair<fs::path, fs::path>> backedUp;
+    auto safeReplace = [&](const fs::path& src, const fs::path& dst) -> bool {
+        if (fs::is_symlink(dst, ec)) return false;
+        fs::create_directories(dst.parent_path(), ec);
+        if (fs::exists(dst, ec)) {
+            fs::path rel = fs::relative(dst, dstRoot, ec);
+            fs::path bak = backupDir / rel;
+            fs::create_directories(bak.parent_path(), ec);
+            if (!CopyFileW(dst.c_str(), bak.c_str(), FALSE)) return false;
+            backedUp.push_back({ dst, bak });
+        }
+        return CopyFileW(src.c_str(), dst.c_str(), FALSE) != FALSE;
+    };
+
+    bool ok = safeReplace(srcExe, dstExe);
+    // Update locale catalogs while preserving user's config.json untouched!
+    if (ok && fs::is_directory(srcRoot / L"locales", ec)) {
+        for (const auto& entry : fs::directory_iterator(srcRoot / L"locales", ec)) {
+            if (!entry.is_regular_file(ec) || entry.is_symlink(ec)) continue;
+            if (entry.path().extension() != L".json") continue;
+            if (!safeReplace(entry.path(), dstRoot / L"locales" / entry.path().filename())) {
+                ok = false;
+                break;
+            }
+        }
+    }
+    // Only seed config.json if the user does not already have one (existing config.json is strictly preserved!)
+    if (ok && !fs::exists(dstRoot / L"config.json", ec) && fs::exists(srcRoot / L"config.json", ec)) {
+        CopyFileW((srcRoot / L"config.json").c_str(), (dstRoot / L"config.json").c_str(), TRUE);
+    }
+
+    if (!ok) {
+        for (const auto& [dst, bak] : backedUp) {
+            CopyFileW(bak.c_str(), dst.c_str(), FALSE);
+        }
+        MessageBoxW(nullptr, L"FluidCursor update failed. Previous files have been restored.", L"FluidCursor", MB_OK | MB_ICONWARNING);
+        return 3;
+    }
+
+    // Relaunch the newly updated FluidCursor.exe
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    std::wstring cmd = L"\"" + dstExe.wstring() + L"\"";
+    if (CreateProcessW(dstExe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, dstRoot.c_str(), &si, &pi)) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+    return 0;
 }
 
 struct PendingSample {
@@ -357,14 +651,71 @@ public:
     }
 
 private:
+    static bool TrySpawnGuardianViaExplorerShell(const wchar_t* exePath, const wchar_t* args) {
+        IShellWindows* psw = nullptr;
+        if (FAILED(CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(&psw))) || !psw) {
+            return false;
+        }
+        bool launched = false;
+        VARIANT vEmpty{};
+        VariantInit(&vEmpty);
+        long hwndDesk = 0;
+        IDispatch* pDisp = nullptr;
+        if (SUCCEEDED(psw->FindWindowSW(&vEmpty, &vEmpty, SWC_DESKTOP, &hwndDesk, SWFO_NEEDDISPATCH, &pDisp)) && pDisp) {
+            IServiceProvider* psp = nullptr;
+            if (SUCCEEDED(pDisp->QueryInterface(IID_PPV_ARGS(&psp))) && psp) {
+                IShellBrowser* psb = nullptr;
+                if (SUCCEEDED(psp->QueryService(SID_STopLevelBrowser, IID_PPV_ARGS(&psb))) && psb) {
+                    IShellView* psv = nullptr;
+                    if (SUCCEEDED(psb->QueryActiveShellView(&psv)) && psv) {
+                        IDispatch* pViewDisp = nullptr;
+                        if (SUCCEEDED(psv->GetItemObject(SVGIO_BACKGROUND, IID_PPV_ARGS(&pViewDisp))) && pViewDisp) {
+                            IShellFolderViewDual* psfvd = nullptr;
+                            if (SUCCEEDED(pViewDisp->QueryInterface(IID_PPV_ARGS(&psfvd))) && psfvd) {
+                                IDispatch* pAppDisp = nullptr;
+                                if (SUCCEEDED(psfvd->get_Application(&pAppDisp)) && pAppDisp) {
+                                    IShellDispatch2* psd = nullptr;
+                                    if (SUCCEEDED(pAppDisp->QueryInterface(IID_PPV_ARGS(&psd))) && psd) {
+                                        BSTR bFile = SysAllocString(exePath);
+                                        VARIANT vArgs{}, vDir{}, vOp{}, vShow{};
+                                        VariantInit(&vArgs); VariantInit(&vDir); VariantInit(&vOp); VariantInit(&vShow);
+                                        vArgs.vt = VT_BSTR; vArgs.bstrVal = SysAllocString(args);
+                                        vOp.vt = VT_BSTR;   vOp.bstrVal = SysAllocString(L"open");
+                                        vShow.vt = VT_I4;   vShow.lVal = SW_HIDE;
+                                        if (bFile && SUCCEEDED(psd->ShellExecute(bFile, vArgs, vDir, vOp, vShow))) {
+                                            launched = true;
+                                        }
+                                        if (bFile) SysFreeString(bFile);
+                                        VariantClear(&vArgs); VariantClear(&vDir); VariantClear(&vOp); VariantClear(&vShow);
+                                        psd->Release();
+                                    }
+                                    pAppDisp->Release();
+                                }
+                                psfvd->Release();
+                            }
+                            pViewDisp->Release();
+                        }
+                        psv->Release();
+                    }
+                    psb->Release();
+                }
+                psp->Release();
+            }
+            pDisp->Release();
+        }
+        psw->Release();
+        return launched;
+    }
+
     void SpawnCursorGuardian() const {
         wchar_t exePath[MAX_PATH]{};
         if (GetModuleFileNameW(nullptr, exePath, MAX_PATH) == 0) return;
-        DWORD selfPid = GetCurrentProcessId();
+        const DWORD selfPid = GetCurrentProcessId();
+        const std::wstring args = L"--cursor-guardian " + std::to_wstring(selfPid);
         std::wstring cmdLine = L"\"";
         cmdLine += exePath;
-        cmdLine += L"\" --cursor-guardian ";
-        cmdLine += std::to_wstring(selfPid);
+        cmdLine += L"\" ";
+        cmdLine += args;
 
         STARTUPINFOW si{};
         si.cb = sizeof(si);
@@ -372,11 +723,38 @@ private:
         std::vector<wchar_t> cmdBuf(cmdLine.begin(), cmdLine.end());
         cmdBuf.push_back(L'\0');
 
+        // Tier 1: Break away from any parent Windows Job Object (e.g. launcher/terminal/script)
+        // so killing the parent's Job Object never kills --cursor-guardian before it restores cursors.
+        const DWORD baseFlags = CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS | CREATE_NEW_PROCESS_GROUP;
         if (CreateProcessW(
                 exePath,
                 cmdBuf.data(),
                 nullptr, nullptr, FALSE,
-                CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS,
+                baseFlags | CREATE_BREAKAWAY_FROM_JOB,
+                nullptr, nullptr, &si, &pi)) {
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            return;
+        }
+
+        // Tier 2: When inside a strict non-breakaway Job Object at medium integrity, ask the
+        // desktop Explorer shell (IShellDispatch2) to launch the guardian outside our Job Object.
+        BOOL inJob = FALSE;
+        if (IsProcessInJob(GetCurrentProcess(), nullptr, &inJob) && inJob &&
+            !uiAccessActive_ && !IsUserAnAdmin()) {
+            if (TrySpawnGuardianViaExplorerShell(exePath, args.c_str())) {
+                return;
+            }
+        }
+
+        // Tier 3: Standard guardian launch fallback
+        cmdBuf.assign(cmdLine.begin(), cmdLine.end());
+        cmdBuf.push_back(L'\0');
+        if (CreateProcessW(
+                exePath,
+                cmdBuf.data(),
+                nullptr, nullptr, FALSE,
+                baseFlags,
                 nullptr, nullptr, &si, &pi)) {
             CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);
@@ -410,15 +788,45 @@ private:
         if (!hostHwnd_) return;
         UnregisterHotKey(hostHwnd_, HOTKEY_TOGGLE_ID);
         UnregisterHotKey(hostHwnd_, HOTKEY_SETTINGS_ID);
-        if (!cfg.enableHotkeys) return;
+        toggleHotkeyConflict_ = false;
+        settingsHotkeyConflict_ = false;
+        if (!cfg.enableHotkeys) {
+            settingsUI_.SetHotkeyConflicts(false, false);
+            return;
+        }
 
         UINT mods = 0, vk = 0;
         if (ConfigManager::ParseHotkeySpec(cfg.toggleHotkey, mods, vk)) {
-            RegisterHotKey(hostHwnd_, HOTKEY_TOGGLE_ID, mods, vk);
+            toggleHotkeyConflict_ = !RegisterHotKey(hostHwnd_, HOTKEY_TOGGLE_ID, mods, vk);
         }
         if (ConfigManager::ParseHotkeySpec(cfg.settingsHotkey, mods, vk)) {
-            RegisterHotKey(hostHwnd_, HOTKEY_SETTINGS_ID, mods, vk);
+            settingsHotkeyConflict_ = !RegisterHotKey(hostHwnd_, HOTKEY_SETTINGS_ID, mods, vk);
         }
+        settingsUI_.SetHotkeyConflicts(toggleHotkeyConflict_, settingsHotkeyConflict_);
+    }
+
+    bool TryRegisterSingleHotkey(bool isSettingsHotkey, const std::string& newSpec) {
+        if (!hostHwnd_) return true;
+        UINT mods = 0, vk = 0;
+        if (!ConfigManager::ParseHotkeySpec(newSpec, mods, vk)) return false;
+
+        const int id = isSettingsHotkey ? HOTKEY_SETTINGS_ID : HOTKEY_TOGGLE_ID;
+        UnregisterHotKey(hostHwnd_, id);
+        const bool ok = (RegisterHotKey(hostHwnd_, id, mods, vk) != FALSE);
+        if (!ok) {
+            // Restore previous working hotkey so the user never loses their active shortcut
+            AppConfig curCfg{};
+            {
+                std::lock_guard<std::mutex> lk(configMutex_);
+                curCfg = configMgr_->Get();
+            }
+            const std::string& prevSpec = isSettingsHotkey ? curCfg.settingsHotkey : curCfg.toggleHotkey;
+            UINT pMods = 0, pVk = 0;
+            if (ConfigManager::ParseHotkeySpec(prevSpec, pMods, pVk)) {
+                RegisterHotKey(hostHwnd_, id, pMods, pVk);
+            }
+        }
+        return ok;
     }
 
     void ApplyLiveWindowPolicies(const AppConfig& cfg) {
@@ -427,13 +835,54 @@ private:
         ApplyTrayVisibility(cfg);
     }
 
+    void LaunchStagedUpdateAndExit() {
+        std::wstring stageDir;
+        {
+            std::lock_guard<std::mutex> lk(updateMutex_);
+            stageDir = stagedUpdateDir_;
+        }
+        if (stageDir.empty()) return;
+        const std::wstring targetDir = GetExeDirectory();
+        const std::wstring stageExe = stageDir + L"\\FluidCursor.exe";
+        if (GetFileAttributesW(stageExe.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            tray_.updateState = UpdateState::Idle;
+            return;
+        }
+        std::wstring cmd = L"\"" + stageExe + L"\" --apply-update " +
+                           std::to_wstring(GetCurrentProcessId()) +
+                           L" \"" + stageDir + L"\" \"" + targetDir + L"\"";
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        PROCESS_INFORMATION pi{};
+        if (CreateProcessW(stageExe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, stageDir.c_str(), &si, &pi)) {
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            PostQuitMessage(0);
+        }
+    }
+
     void CheckForUpdatesAsync() {
+        if (tray_.updateState == UpdateState::Ready) {
+            LaunchStagedUpdateAndExit();
+            return;
+        }
         if (updateCheckInFlight_.exchange(true)) return;
-        std::thread([this]() {
-            std::string latestTag;
-            bool ok = FetchLatestGitHubReleaseTag(latestTag);
+        PostMessageW(hostHwnd_, WM_APP_UPDATE_STATE, static_cast<WPARAM>(UpdateState::Checking), 0);
+
+        const std::wstring exeDir = GetExeDirectory();
+        const bool canSelfUpdate = !uiAccessActive_ && !IsUserAnAdmin() && IsDirectoryWritable(exeDir);
+
+        std::thread([this, exeDir, canSelfUpdate]() {
+            auto resetIdle = [&]() {
+                PostMessageW(hostHwnd_, WM_APP_UPDATE_STATE, static_cast<WPARAM>(UpdateState::Idle), 0);
+                updateCheckInFlight_.store(false);
+            };
+
+            ReleaseAssetInfo rel{};
+            bool ok = FetchLatestGitHubReleaseInfo(rel);
             HWND parent = settingsUI_.IsOpen() ? settingsUI_.Handle() : nullptr;
             if (!ok) {
+                resetIdle();
                 int ans = MessageBoxW(
                     parent,
                     fc::i18n::Tr(L"Could not connect to GitHub Releases. Check your network or proxy.\n\nOpen the releases page in your browser?"),
@@ -442,20 +891,112 @@ private:
                 if (ans == IDYES) {
                     ShellExecuteW(nullptr, L"open", L"https://github.com/lyfiiu/FluidCursor/releases/latest", nullptr, nullptr, SW_SHOWNORMAL);
                 }
-            } else if (IsVersionNewer(latestTag, kAppVersionA)) {
-                int wlen = MultiByteToWideChar(CP_UTF8, 0, latestTag.c_str(), -1, nullptr, 0);
-                std::wstring wTag(wlen > 1 ? static_cast<size_t>(wlen - 1) : 0, L'\0');
-                if (wlen > 1) MultiByteToWideChar(CP_UTF8, 0, latestTag.c_str(), -1, wTag.data(), wlen);
-                std::wstring msg = fc::i18n::Tr(L"New version found ") + wTag + fc::i18n::Tr(L" (current version v") + kAppVersionW + fc::i18n::Tr(L").\n\nOpen GitHub Releases to download it?");
-                int ans = MessageBoxW(parent, msg.c_str(), fc::i18n::Tr(L"New version available"), MB_YESNO | MB_ICONINFORMATION);
-                if (ans == IDYES) {
-                    ShellExecuteW(nullptr, L"open", L"https://github.com/lyfiiu/FluidCursor/releases/latest", nullptr, nullptr, SW_SHOWNORMAL);
-                }
-            } else {
+                return;
+            }
+
+            if (rel.draft || rel.prerelease || !IsVersionNewer(rel.tag, kAppVersionA)) {
+                resetIdle();
                 std::wstring msg = std::wstring(fc::i18n::Tr(L"You have the latest version (v")) + kAppVersionW + L"）。";
                 MessageBoxW(parent, msg.c_str(), fc::i18n::Tr(L"Check for updates"), MB_OK | MB_ICONINFORMATION);
+                return;
             }
-            updateCheckInFlight_.store(false);
+
+            std::wstring wTag = Utf8ToWideStr(rel.tag);
+            if (canSelfUpdate && !rel.downloadUrl.empty() && !rel.sha256Hex.empty()) {
+                std::wstring msg = std::wstring(fc::i18n::Tr(L"New version found ")) + wTag +
+                                   fc::i18n::Tr(L" (current version v") + kAppVersionW +
+                                   fc::i18n::Tr(L").\n\nDownload and install now (your config.json will be preserved)?\nClick No to open GitHub Releases instead.");
+                int ans = MessageBoxW(parent, msg.c_str(), fc::i18n::Tr(L"New version available"), MB_YESNOCANCEL | MB_ICONINFORMATION);
+                if (ans == IDNO) {
+                    resetIdle();
+                    ShellExecuteW(nullptr, L"open", L"https://github.com/lyfiiu/FluidCursor/releases/latest", nullptr, nullptr, SW_SHOWNORMAL);
+                    return;
+                }
+                if (ans != IDYES) {
+                    resetIdle();
+                    return;
+                }
+
+                PostMessageW(hostHwnd_, WM_APP_UPDATE_STATE, static_cast<WPARAM>(UpdateState::Downloading), 0);
+                std::vector<uint8_t> zipBytes;
+                std::string actualSha;
+                bool verified = HttpGetHttpsBytes(Utf8ToWideStr(rel.downloadUrl), 32u * 1024u * 1024u, zipBytes) &&
+                                ComputeSha256Hex(zipBytes.data(), zipBytes.size(), actualSha) &&
+                                actualSha == rel.sha256Hex;
+
+                namespace fs = std::filesystem;
+                std::error_code ec;
+                fs::path stageDir = fs::path(exeDir) / (L".stage-" + std::to_wstring(GetTickCount64()));
+                bool stagedOk = false;
+                if (verified) {
+                    fs::create_directories(stageDir, ec);
+                    fs::path zipPath = stageDir / L"release.zip";
+                    std::ofstream ofs(zipPath, std::ios::binary);
+                    if (ofs.is_open()) {
+                        ofs.write(reinterpret_cast<const char*>(zipBytes.data()), static_cast<std::streamsize>(zipBytes.size()));
+                        ofs.close();
+                        // Extract via Windows built-in System32 tar.exe (zero .NET / PowerShell policy dependencies)
+                        wchar_t sysDir[MAX_PATH]{};
+                        GetSystemDirectoryW(sysDir, MAX_PATH);
+                        std::wstring tarExe = std::wstring(sysDir) + L"\\tar.exe";
+                        std::wstring cmd = L"\"" + tarExe + L"\" -xf \"" + zipPath.wstring() + L"\" -C \"" + stageDir.wstring() + L"\"";
+                        STARTUPINFOW si{};
+                        si.cb = sizeof(si);
+                        PROCESS_INFORMATION pi{};
+                        if (CreateProcessW(tarExe.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, stageDir.c_str(), &si, &pi)) {
+                            WaitForSingleObject(pi.hProcess, 30000);
+                            DWORD exitCode = 1;
+                            GetExitCodeProcess(pi.hProcess, &exitCode);
+                            CloseHandle(pi.hThread);
+                            CloseHandle(pi.hProcess);
+                            fs::remove(zipPath, ec);
+                            if (exitCode == 0 && VerifyStagedExeProductName((stageDir / L"FluidCursor.exe").wstring())) {
+                                stagedOk = true;
+                            }
+                        }
+                    }
+                }
+
+                if (!stagedOk) {
+                    fs::remove_all(stageDir, ec);
+                    resetIdle();
+                    int openAns = MessageBoxW(
+                        parent,
+                        fc::i18n::Tr(L"Update download or verification failed. Open GitHub Releases in your browser instead?"),
+                        fc::i18n::Tr(L"Check for updates"),
+                        MB_YESNO | MB_ICONWARNING);
+                    if (openAns == IDYES) {
+                        ShellExecuteW(nullptr, L"open", L"https://github.com/lyfiiu/FluidCursor/releases/latest", nullptr, nullptr, SW_SHOWNORMAL);
+                    }
+                    return;
+                }
+
+                {
+                    std::lock_guard<std::mutex> lk(updateMutex_);
+                    stagedUpdateDir_ = stageDir.wstring();
+                }
+                PostMessageW(hostHwnd_, WM_APP_UPDATE_STATE, static_cast<WPARAM>(UpdateState::Ready), 0);
+                updateCheckInFlight_.store(false);
+
+                int restartAns = MessageBoxW(
+                    parent,
+                    fc::i18n::Tr(L"Update downloaded and verified. Restart FluidCursor now to apply?"),
+                    fc::i18n::Tr(L"Update and restart"),
+                    MB_YESNO | MB_ICONINFORMATION);
+                if (restartAns == IDYES) {
+                    PostMessageW(hostHwnd_, WM_COMMAND, CMD_UPDATE_RESTART, 0);
+                }
+                return;
+            }
+
+            resetIdle();
+            std::wstring msg = std::wstring(fc::i18n::Tr(L"New version found ")) + wTag +
+                               fc::i18n::Tr(L" (current version v") + kAppVersionW +
+                               fc::i18n::Tr(L").\n\nOpen GitHub Releases to download it?");
+            int ans = MessageBoxW(parent, msg.c_str(), fc::i18n::Tr(L"New version available"), MB_YESNO | MB_ICONINFORMATION);
+            if (ans == IDYES) {
+                ShellExecuteW(nullptr, L"open", L"https://github.com/lyfiiu/FluidCursor/releases/latest", nullptr, nullptr, SW_SHOWNORMAL);
+            }
         }).detach();
     }
 
@@ -501,7 +1042,7 @@ private:
         bool wake = fc::IsMiddleButtonEvent(m.usButtonFlags);
         {
             std::lock_guard<std::mutex> lk(inputMutex_);
-            if (m.lLastX != 0 || m.lLastY != 0) {
+            if (m.lLastX != 0 || m.lLastY != 0 || (m.usFlags & MOUSE_MOVE_ABSOLUTE) != 0) {
                 pendingSamples_.push_back({ static_cast<float>(pt.x), static_cast<float>(pt.y), now });
                 if (pendingSamples_.size() > 256) {
                     pendingSamples_.erase(pendingSamples_.begin(), pendingSamples_.begin() + 128);
@@ -554,6 +1095,7 @@ private:
             cfgCopy,
             TrayUI::IsAutoStartEnabled(),
             uiAccessActive_);
+        settingsUI_.SetHotkeyConflicts(toggleHotkeyConflict_, settingsHotkeyConflict_);
     }
 
     void PromptToggleUIAccess() {
@@ -643,6 +1185,9 @@ private:
             DisableProcessPowerThrottling();
             SetEvent(wakeEvent_);
         };
+        cb.onTryRegisterHotkey = [this](bool isSettings, const std::string& spec) {
+            return TryRegisterSingleHotkey(isSettings, spec);
+        };
 
         settingsUI_.ShowOrFocus(
             hInstance_,
@@ -652,6 +1197,7 @@ private:
             TrayUI::IsAutoStartEnabled(),
             uiAccessActive_,
             cb);
+        settingsUI_.SetHotkeyConflicts(toggleHotkeyConflict_, settingsHotkeyConflict_);
 
         // Prompt clean redraw of overlay after Settings window opens
         configDirty_.store(true, std::memory_order_release);
@@ -926,6 +1472,9 @@ private:
         case CMD_CHECK_UPDATES:
             CheckForUpdatesAsync();
             return;
+        case CMD_UPDATE_RESTART:
+            LaunchStagedUpdateAndExit();
+            return;
         case CMD_TOGGLE_CLICK_PULSE:
             {
                 std::lock_guard<std::mutex> lk(configMutex_);
@@ -1053,6 +1602,10 @@ private:
 
         case WM_APP_OPEN_SETTINGS:
             OpenSettingsWindow();
+            return 0;
+
+        case WM_APP_UPDATE_STATE:
+            tray_.updateState = static_cast<UpdateState>(wParam);
             return 0;
 
         case WM_SETTINGCHANGE:
@@ -1208,6 +1761,13 @@ private:
         D3DRenderer renderer;
         CursorGuard cursorGuard;
         MotionEngine motion;
+        BackdropSampler backdropSampler;
+        backdropSampler.SetChangeCallback([this]() {
+            backdropDirty_.store(true, std::memory_order_release);
+            if (wakeEvent_) {
+                SetEvent(wakeEvent_);
+            }
+        });
 
         if (!renderer.InitializeOverlayWindow(hInstance_, activeCfg.excludeFromCapture)) {
             if (cfgChangeHandle) FindCloseChangeNotification(cfgChangeHandle);
@@ -1236,6 +1796,7 @@ private:
         bool pendingCfgSignal = false;
         ULONGLONG idleSinceMs = 0;
         bool idleTrimmed = false;
+        int consecutiveSubmitFailures = 0;
 
         bool hasBuiltHwKey = false;
         HardwareCursorVisualKey builtHwKey{};
@@ -1255,7 +1816,8 @@ private:
 
         auto sleepUntilWakeOrChange = [&](DWORD timeoutMs) {
             bool hasPending = configDirty_.load(std::memory_order_seq_cst) ||
-                              displayDirty_.load(std::memory_order_seq_cst);
+                              displayDirty_.load(std::memory_order_seq_cst) ||
+                              backdropDirty_.load(std::memory_order_seq_cst);
             if (!hasPending) {
                 std::lock_guard<std::mutex> lk(inputMutex_);
                 hasPending = !pendingSamples_.empty() || !pendingClicks_.empty();
@@ -1278,6 +1840,11 @@ private:
 
             if (displayDirty_.exchange(false, std::memory_order_acq_rel)) {
                 renderer.RefreshMonitorCache();
+                renderer.RefreshOverlayTopmost();
+                backdropSampler.NotifyDisplayChanged();
+                needFinalStaticFrame = true;
+            }
+            if (backdropDirty_.exchange(false, std::memory_order_acq_rel)) {
                 needFinalStaticFrame = true;
             }
 
@@ -1307,7 +1874,6 @@ private:
                         needFinalStaticFrame = true;
                     }
                 }
-                renderer.SetCaptureExclusion(activeCfg.excludeFromCapture);
                 if (reloaded) {
                     cfgRetryAtMs = 0;
                     PostMessageW(hostHwnd_, WM_APP_UPDATE_TRAY, 0, 0);
@@ -1322,19 +1888,34 @@ private:
             bool desktopAccessible = (GetCursorPos(&curPt) != FALSE);
             if (!desktopAccessible) {
                 curPt = lastSeenPt;
+            } else if (renderer.EnsureMonitorCacheCurrent(curPt, tickMs)) {
+                needFinalStaticFrame = true;
             }
 
-            const bool effectiveEnabled =
-                userEnabled_.load(std::memory_order_acquire) &&
-                !menuOpen_.load(std::memory_order_acquire);
+            // Keep FluidCursor active even while our own tray context menu is open;
+            // UIAccess and GW_HWNDPREV topmost lifting render cleanly above #32768 popup menus.
+            const bool effectiveEnabled = userEnabled_.load(std::memory_order_acquire);
 
+            const bool onVirtualDisplay = desktopAccessible && renderer.IsPointOnVirtualDisplay(curPt);
             const bool inRemoteSession = cursorGuard.IsRemoteSessionActive(tickMs);
             const bool wantAutoRemote = activeCfg.autoHardwareCursorInRemote && inRemoteSession;
             const bool wantHideCursors = activeCfg.hideSystemArrow && (activeCfg.cursorStyle != CursorStyle::Native);
+            // Note: on remote virtual displays (Apollo SudoVDA / GameViewer / MttVDD), keep DWM-composited
+            // software overlay visible (suspend WDA_EXCLUDEFROMCAPTURE) rather than relying solely on DXGI
+            // hardware cursor capture, which can drop hardware pointers on Windows 11 26300 + SudoVDA DDA.
+            // Real-time background inversion always renders through the subpixel anti-aliased SDF
+            // overlay (never 1-bit monochrome hardware XOR) so sharpness matches normal mode 100%.
             const bool preferHardware =
-                (activeCfg.hardwareCursorMode || wantAutoRemote || activeCfg.realInvertCursor) &&
+                (activeCfg.hardwareCursorMode || wantAutoRemote) &&
+                !activeCfg.realInvertCursor &&
                 (activeCfg.cursorStyle != CursorStyle::Native) &&
                 (activeCfg.cursorStyle != CursorStyle::CustomSkin);
+
+            const bool effectiveExcludeFromCapture =
+                activeCfg.excludeFromCapture && !onVirtualDisplay;
+            if (renderer.SetCaptureExclusion(effectiveExcludeFromCapture)) {
+                needFinalStaticFrame = true;
+            }
 
             if (effectiveEnabled && desktopAccessible && wantHideCursors && preferHardware) {
                 // On local desktops, match the monitor's exact DPI so enabling 0ms hardware cursor
@@ -1392,6 +1973,14 @@ private:
 
             const bool visible = (guard.mode != CursorControlMode::Suspended);
             const bool showCursorShape = (guard.mode == CursorControlMode::CustomCursorAndTrail);
+            const bool wantBackdropInvert =
+                effectiveEnabled &&
+                desktopAccessible &&
+                activeCfg.realInvertCursor &&
+                activeCfg.cursorStyle != CursorStyle::Native &&
+                activeCfg.cursorStyle != CursorStyle::CustomSkin;
+            backdropSampler.SetEnabled(wantBackdropInvert);
+            backdropSampler.SetPaused(!visible || !showCursorShape);
 
             if (guard.requestTopmostRefresh) {
                 renderer.RefreshOverlayTopmost();
@@ -1513,13 +2102,32 @@ private:
                 frameSnap.isIdle = false;
             }
 
+            std::shared_ptr<const BackdropSnapshot> backdropSnap;
+            if (wantBackdropInvert && showCursorShape) {
+                RECT cursorMaskRect{};
+                if (frameSnap.masterOpacity > 0.002f && frameSnap.morph < 0.92f) {
+                    const LONG pad = static_cast<LONG>(std::ceil(activeCfg.arrowSize * dpiScale * frameSnap.clickScale * 1.48f)) + 14;
+                    const LONG hx = static_cast<LONG>(std::lround(frameSnap.headX));
+                    const LONG hy = static_cast<LONG>(std::lround(frameSnap.headY));
+                    cursorMaskRect = { hx - pad, hy - pad, hx + pad, hy + pad };
+                }
+                backdropSampler.UpdateHint(curPt, effectiveExcludeFromCapture, cursorMaskRect, !frameSnap.isIdle);
+                backdropSnap = backdropSampler.GetSnapshot();
+            }
+
             if (!frameSnap.isIdle || needFinalStaticFrame) {
                 idleSinceMs = 0;
                 idleTrimmed = false;
                 const bool mustSubmit = frameSnap.isIdle || needFinalStaticFrame || (frameSnap.masterOpacity <= 0.002f);
-                bool submitted = renderer.RenderFrame(frameSnap, activeCfg, showCursorShape, true, mustSubmit);
+                bool submitted = renderer.RenderFrame(frameSnap, activeCfg, showCursorShape, true, mustSubmit, backdropSnap.get());
                 if (submitted) {
                     needFinalStaticFrame = false;
+                    consecutiveSubmitFailures = 0;
+                } else if (showCursorShape && ++consecutiveSubmitFailures >= 3) {
+                    // Overlay presentation failed persistently (e.g. post-screenshot desktop transition):
+                    // immediately restore native Windows cursors so the user never loses their pointer!
+                    cursorGuard.ForceRestoreNativeSlots();
+                    consecutiveSubmitFailures = 0;
                 }
 
                 if (!frameSnap.isIdle) {
@@ -1535,7 +2143,7 @@ private:
                             frameSnap.shapeBlend >= 0.999f &&
                             !IsAnimatedCursorShape(guard.shape);
                         if (onlySlowRestAnim) {
-                            WaitBoundedSec(frameTimer, 0.032);
+                            WaitBoundedSec(frameTimer, 0.022);
                         } else {
                             const double intervalSec = 1.0 / static_cast<double>(std::max(renderer.GetRefreshHzAt(curPt), 30.0f));
                             const double waitSec = ComputeVBlankWaitSec(intervalSec);
@@ -1577,6 +2185,7 @@ private:
             }
         }
 
+        backdropSampler.Shutdown();
         cursorGuard.Shutdown();
         renderer.Shutdown();
         if (cfgChangeHandle) FindCloseChangeNotification(cfgChangeHandle);
@@ -1597,6 +2206,10 @@ private:
 
     std::mutex configMutex_;
     std::mutex inputMutex_;
+    std::mutex updateMutex_;
+    std::wstring stagedUpdateDir_;
+    bool toggleHotkeyConflict_ = false;
+    bool settingsHotkeyConflict_ = false;
 
     std::vector<PendingSample> pendingSamples_;
     std::vector<PendingClick> pendingClicks_;
@@ -1607,6 +2220,7 @@ private:
     std::atomic<bool> menuOpen_{ false };
     std::atomic<bool> configDirty_{ false };
     std::atomic<bool> displayDirty_{ false };
+    std::atomic<bool> backdropDirty_{ false };
     std::atomic<ULONGLONG> middleCursorPollUntilMs_{ 0 };
     std::atomic<bool> updateCheckInFlight_{ false };
 
@@ -1689,8 +2303,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
         if (hParent) {
             WaitForSingleObject(hParent, INFINITE);
             CloseHandle(hParent);
+            SystemParametersInfoW(SPI_SETCURSORS, 0, nullptr, 0);
+        } else if (GetLastError() != ERROR_ACCESS_DENIED) {
+            // Parent already exited before guardian attached: restore immediately
+            SystemParametersInfoW(SPI_SETCURSORS, 0, nullptr, 0);
         }
-        SystemParametersInfoW(SPI_SETCURSORS, 0, nullptr, 0);
         return 0;
     }
 
@@ -1703,10 +2320,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     std::wstring shapesPath;
     std::wstring recoveryPath;
     std::wstring uiAccessSrcExe;
+    std::wstring updateStageDir;
+    std::wstring updateTargetDir;
     DWORD installerCallerPid = 0;
+    DWORD updateParentPid = 0;
     bool openSettingsOnStart = false;
     bool runInstallUIAccess = false;
     bool runUninstallUIAccess = false;
+    bool runApplyUpdate = false;
 
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -1714,6 +2335,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
         for (int i = 1; i < argc; ++i) {
             if (wcscmp(argv[i], L"--settings") == 0) {
                 openSettingsOnStart = true;
+            } else if (wcscmp(argv[i], L"--apply-update") == 0 && i + 3 < argc) {
+                runApplyUpdate = true;
+                updateParentPid = static_cast<DWORD>(wcstoul(argv[++i], nullptr, 10));
+                updateStageDir = argv[++i];
+                updateTargetDir = argv[++i];
             } else if (wcscmp(argv[i], L"--install-uiaccess") == 0) {
                 runInstallUIAccess = true;
                 if (i + 1 < argc && argv[i + 1][0] != L'-') uiAccessSrcExe = argv[++i];
@@ -1735,6 +2361,12 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     if (runInstallUIAccess || runUninstallUIAccess) {
         fc::i18n::Init({});
         fc::i18n::Select("auto");
+    }
+
+    if (runApplyUpdate) {
+        int rc = RunApplyUpdateHelper(updateParentPid, updateStageDir, updateTargetDir);
+        CoUninitialize();
+        return rc;
     }
 
     if (runInstallUIAccess) {

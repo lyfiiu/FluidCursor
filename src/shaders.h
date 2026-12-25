@@ -25,7 +25,7 @@ cbuffer FrameCB : register(b0)
     float4 trailCoreColor;     // rgba
     float4 trailEdgeColor;     // rgba
     float4 slashParams;        // xy = unit tangent, z = blade intensity
-    float4 morphAnimParams;    // x = morphAnimation (0=Grow, 1=Spin), yzw = reserved
+    float4 morphAnimParams;    // x = morphAnimation (0=Grow, 1=Spin), y = breathWave [0..1], zw = reserved
 
     float4 trailNodes[128];    // xy = local px, z = radius px, w = normalized alpha [0..1]
 #ifndef FC_COMPUTE
@@ -566,21 +566,17 @@ float sdArrowShape(float2 rel, float L, float rHead, float angle, float morph, f
     }
 }
 
-// 1: Modern rounded pointing hand
+// 1: Modern upright pointing hand with soft rounded palm base
 float sdHandShape(float2 rel, float L)
 {
-    float ca = 0.99452;
-    float sa = -0.10453;
-    float2 p = float2(rel.x * ca - rel.y * sa, rel.x * sa + rel.y * ca);
-
-    float dIndex  = sdSegment(p, float2(0.0, 0.105 * L), float2(0.0, 0.58 * L)) - 0.100 * L;
-    float dMiddle = sdSegment(p, float2(0.195 * L, 0.35 * L), float2(0.195 * L, 0.62 * L)) - 0.095 * L;
-    float dRing   = sdSegment(p, float2(0.380 * L, 0.40 * L), float2(0.380 * L, 0.65 * L)) - 0.090 * L;
-    float dPinky  = sdSegment(p, float2(0.545 * L, 0.48 * L), float2(0.545 * L, 0.70 * L)) - 0.082 * L;
+    float dIndex  = sdSegment(rel, float2(0.0, 0.105 * L), float2(0.0, 0.58 * L)) - 0.100 * L;
+    float dMiddle = sdSegment(rel, float2(0.195 * L, 0.35 * L), float2(0.195 * L, 0.62 * L)) - 0.095 * L;
+    float dRing   = sdSegment(rel, float2(0.380 * L, 0.40 * L), float2(0.380 * L, 0.65 * L)) - 0.090 * L;
+    float dPinky  = sdSegment(rel, float2(0.545 * L, 0.48 * L), float2(0.545 * L, 0.70 * L)) - 0.082 * L;
 
     float dFingers = min(min(dIndex, dMiddle), min(dRing, dPinky));
-    float dPalm = sdRoundedBox(p - float2(0.245 * L, 0.74 * L), float2(0.355 * L, 0.215 * L), 0.165 * L);
-    float dThumb = sdSegment(p, float2(-0.02 * L, 0.78 * L), float2(-0.23 * L, 0.54 * L)) - 0.095 * L;
+    float dPalm = sdRoundedBox(rel - float2(0.245 * L, 0.72 * L), float2(0.355 * L, 0.235 * L), 0.225 * L);
+    float dThumb = sdSegment(rel, float2(-0.02 * L, 0.76 * L), float2(-0.23 * L, 0.54 * L)) - 0.095 * L;
 
     float dBody = smin(dFingers, dPalm, 0.055 * L);
     dBody = smin(dBody, dThumb, 0.065 * L);
@@ -1379,6 +1375,7 @@ float4 ShadeCursor(VSOut inp, int firstSegment, int endSegment)
     int trailStyle  = (int)round(variantParams.y);
     float timeSec   = variantParams.z;
     bool growMode   = (morphAnimParams.x < 0.5);
+    float breathWave = saturate(morphAnimParams.y);
 
     float ca = cos(angle);
     float sa = sin(angle);
@@ -1399,8 +1396,10 @@ float4 ShadeCursor(VSOut inp, int firstSegment, int endSegment)
     float dCursor = 1e6;
     float dShadow = 1e6;
     float2 rel = pix - head;
-    float maxCursorR = cursorSize * 1.55 + 10.0 * dpi;
-    bool nearHead = (showCursor > 0.5) && (dot(rel, rel) <= maxCursorR * maxCursorR);
+    float breathMargin = (breathWave > 0.001) ? (12.0 * dpi) : 0.0;
+    float maxCursorR = cursorSize * 1.55 + 10.0 * dpi + breathMargin;
+    bool drawFullCursor = (showCursor > 0.5);
+    bool nearHead = (drawFullCursor || breathWave > 0.005) && (dot(rel, rel) <= maxCursorR * maxCursorR);
     float cursorPresence = nearHead ? (1.0 - smoothstep(0.08, 0.85 + 0.14 * textFactor, morph)) : 0.0;
     float rimPresence    = nearHead ? (1.0 - smoothstep(0.04, 0.62 + 0.32 * textFactor, morph)) : 0.0;
 
@@ -1408,7 +1407,7 @@ float4 ShadeCursor(VSOut inp, int firstSegment, int endSegment)
     if (nearHead)
     {
         float2 shadowOff = float2(0.0, 1.35 * dpi);
-        int evalPasses = (cursorPresence > 0.005) ? 2 : 1;
+        int evalPasses = (drawFullCursor && cursorPresence > 0.005) ? 2 : 1;
         [loop]
         for (int p = 0; p < evalPasses; ++p)
         {
@@ -1592,7 +1591,7 @@ float4 ShadeCursor(VSOut inp, int firstSegment, int endSegment)
 inline constexpr const char* kFluidCursorHLSL_Part4 = R"HLSL(
     // A barely visible trail must not instantly replace a thin stem with a full-width disk.
     float dFused = dCursor;
-    if (nearHead && trailStyle != 2 && trailNearAlpha > 0.0)
+    if (drawFullCursor && nearHead && trailStyle != 2 && trailNearAlpha > 0.0)
     {
         float joined = smin(dCursor, dTrailNear, sin(morph * PI) * rHead * 0.38);
         float joinWeight = smoothstep(0.0, 0.65, trailNearAlpha) * (1.0 - textFactor) * cursorPresence;
@@ -1600,7 +1599,7 @@ inline constexpr const char* kFluidCursorHLSL_Part4 = R"HLSL(
     }
 
     float aaCursor = max(0.62, 0.70 * dpi);
-    float cursorCov = nearHead
+    float cursorCov = (drawFullCursor && nearHead)
         ? (1.0 - smoothstep(-aaCursor * 0.45, aaCursor * 0.85, dFused))
         : 0.0;
 
@@ -1649,6 +1648,11 @@ inline constexpr const char* kFluidCursorHLSL_Part4 = R"HLSL(
         float coreHot = smoothstep(-0.5 * dpi, -2.6 * dpi, dCursor);
         restGradRGB = saturate(lerp(restGradRGB, lerp(restGradRGB, float3(1.0, 1.0, 1.0), 0.58), coreHot * arrowFactor * cursorPresence));
     }
+    if (breathWave > 0.005 && cursorPresence > 0.02)
+    {
+        float3 breathTint = lerp(trailCoreColor.rgb, float3(1.0, 1.0, 1.0), 0.42);
+        restGradRGB = saturate(lerp(restGradRGB, breathTint, 0.22 * breathWave * cursorPresence));
+    }
     float colorMix = saturate(cursorCov * cursorPresence);
     float3 bodyRGB = lerp(dynamicTrailCore, restGradRGB, colorMix);
 
@@ -1664,31 +1668,38 @@ inline constexpr const char* kFluidCursorHLSL_Part4 = R"HLSL(
         outA = trailHaloA;
     }
 
-    // Layer B: Soft offset drop shadow + Skydive micro-aura under resting cursor shape
+    // Layer B: Soft offset drop shadow + breathing / micro-aura under resting cursor shape
     [branch]
     if (nearHead && cursorPresence > 0.005)
     {
-        float shadowBlur = 3.1 * dpi;
-        float shadowCov = exp(-max(dShadow + 0.35 * dpi, 0.0) / max(shadowBlur * 0.55, 1.0)) *
-                          (1.0 - smoothstep(-0.5 * dpi, shadowBlur * 1.5, dShadow));
-        float sA = shadowCov * arrowShadowColor.a * cursorPresence;
-        if (sA > 0.0005)
+        float outsideMask = drawFullCursor ? 1.0 : smoothstep(-0.20 * dpi, 0.65 * dpi, dCursor);
+        if (drawFullCursor)
         {
-            float3 sPremul = arrowShadowColor.rgb * sA;
-            outRGB = sPremul + outRGB * (1.0 - sA);
-            outA = sA + outA * (1.0 - sA);
+            float shadowBlur = 3.1 * dpi;
+            float shadowCov = exp(-max(dShadow + 0.35 * dpi, 0.0) / max(shadowBlur * 0.55, 1.0)) *
+                              (1.0 - smoothstep(-0.5 * dpi, shadowBlur * 1.5, dShadow));
+            float sA = shadowCov * arrowShadowColor.a * cursorPresence;
+            if (sA > 0.0005)
+            {
+                float3 sPremul = arrowShadowColor.rgb * sA;
+                outRGB = sPremul + outRGB * (1.0 - sA);
+                outA = sA + outA * (1.0 - sA);
+            }
         }
 
+        float auraR = (5.5 + 9.5 * breathWave) * dpi;
         float auraFade = cursorPresence * (0.22 + glowBoost * 0.85);
-        if (auraFade > 0.01 && dFused < 8.0 * dpi)
+        float breathAuraBase = breathWave * 0.50 * cursorPresence;
+        if ((drawFullCursor || breathWave > 0.005) && (auraFade > 0.01 || breathAuraBase > 0.005) && dFused < auraR)
         {
-            float auraR = 5.5 * dpi;
             float auraCov = exp(-max(dFused, 0.0) / max(auraR * 0.45, 1.0)) *
                             (1.0 - smoothstep(0.0, auraR, dFused));
-            float aA = auraCov * trailEdgeColor.a * auraFade * 0.42;
+            float baseAuraA = drawFullCursor ? (trailEdgeColor.a * auraFade * 0.42) : 0.0;
+            float aA = saturate(auraCov * (baseAuraA + breathAuraBase) * outsideMask);
             if (aA > 0.0005)
             {
-                float3 aPremul = trailEdgeColor.rgb * aA;
+                float3 auraCol = lerp(trailEdgeColor.rgb, trailCoreColor.rgb, 0.48 * breathWave);
+                float3 aPremul = auraCol * aA;
                 outRGB = aPremul + outRGB * (1.0 - aA);
                 outA = aA + outA * (1.0 - aA);
             }
@@ -1712,9 +1723,7 @@ inline constexpr const char* kFluidCursorHLSL_Part4 = R"HLSL(
     }
 
     // Layer D: Refined contrast rim around resting cursor shape
-    // Boost rim width on slender shapes & badges across all 6 themes (Mist/Skydive/Obsidian/Pure/Invert/Custom)
-    // so thin stems, rings and badges stay crisp against both light and dark backgrounds.
-    if (nearHead && rimPresence > 0.005)
+    if (drawFullCursor && nearHead && rimPresence > 0.005)
     {
         float prevSlender = (prevShape == SHAPE_IBEAM || prevShape == SHAPE_VERT_TEXT || prevShape == SHAPE_CROSS ||
                              prevShape == SHAPE_WAIT || prevShape == SHAPE_NO ||
@@ -1736,8 +1745,6 @@ inline constexpr const char* kFluidCursorHLSL_Part4 = R"HLSL(
                 currShape == SHAPE_PERSON || currShape == SHAPE_COPY || currShape == SHAPE_ALIAS) ? 0.50 : 0.0);
         float slenderFactor = lerp(prevSlender, currSlender, shapeBlend);
         float highContrastBoost = smoothstep(0.92, 0.98, arrowRimColor.a);
-        // Keep interior rim narrow on thin rings/stems so dark fills (Obsidian/Invert) stay crisp on white backgrounds,
-        // while extending the rim outward for dark-background readability.
         float rimWidth = (lerp(1.02, 0.92, slenderFactor) + 0.14 * highContrastBoost * (1.0 - 0.65 * slenderFactor)) * dpi;
         float outerExtend = (0.52 * slenderFactor + 0.24 * highContrastBoost) * dpi;
         // Crisp origami center fold crease line along tip -> keel for PaperPlane style

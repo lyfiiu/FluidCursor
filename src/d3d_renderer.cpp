@@ -280,87 +280,6 @@ HCURSOR CreateStraightAlphaHardwareCursor(int dim, int hotX, int hotY, const uin
     return hCur;
 }
 
-// Genuine Windows 1-bit monochrome hardware XOR cursor (AND=1, XOR=1 inside cursor body).
-// Windows DWM evaluates XOR in hardware against every pixel behind the cursor, producing true
-// real-time background inversion while keeping a crisp 1px dark contrast border for mid-gray surfaces.
-HCURSOR CreateRealInvertMonochromeCursor(int dim, int hotX, int hotY, const uint8_t* premulBgra) {
-    if (dim <= 0 || (dim % 8) != 0 || !premulBgra) return nullptr;
-    const size_t totalPx = static_cast<size_t>(dim) * static_cast<size_t>(dim);
-    std::vector<uint8_t> interior(totalPx, 0u);
-    std::vector<uint8_t> outline(totalPx, 0u);
-
-    for (size_t p = 0; p < totalPx; ++p) {
-        const uint8_t a = premulBgra[p * 4 + 3];
-        if (a >= 135) {
-            interior[p] = 1u;
-        } else if (a >= 48) {
-            outline[p] = 1u;
-        }
-    }
-
-    // Guarantee a continuous 1px dark contrast rim around the XOR interior so the silhouette
-    // stays cleanly readable even against exact 50% mid-gray (#808080) backgrounds.
-    for (int y = 0; y < dim; ++y) {
-        for (int x = 0; x < dim; ++x) {
-            const size_t idx = static_cast<size_t>(y) * static_cast<size_t>(dim) + static_cast<size_t>(x);
-            if (interior[idx] || outline[idx]) continue;
-            const bool touchesInterior =
-                (x > 0 && interior[idx - 1]) ||
-                (x + 1 < dim && interior[idx + 1]) ||
-                (y > 0 && interior[idx - static_cast<size_t>(dim)]) ||
-                (y + 1 < dim && interior[idx + static_cast<size_t>(dim)]);
-            if (touchesInterior) {
-                outline[idx] = 1u;
-            }
-        }
-    }
-
-    const size_t rowBytes = static_cast<size_t>(dim / 8);
-    // Default transparent: AND = 1, XOR = 0
-    std::vector<uint8_t> andPlane(rowBytes * static_cast<size_t>(dim), 0xFFu);
-    std::vector<uint8_t> xorPlane(rowBytes * static_cast<size_t>(dim), 0x00u);
-
-    for (int y = 0; y < dim; ++y) {
-        for (int x = 0; x < dim; ++x) {
-            const size_t idx = static_cast<size_t>(y) * static_cast<size_t>(dim) + static_cast<size_t>(x);
-            const size_t byteIdx = static_cast<size_t>(y) * rowBytes + static_cast<size_t>(x >> 3);
-            const uint8_t bit = static_cast<uint8_t>(0x80u >> (x & 7));
-            if (interior[idx]) {
-                // Invert background pixel: AND = 1, XOR = 1
-                andPlane[byteIdx] |= bit;
-                xorPlane[byteIdx] |= bit;
-            } else if (outline[idx]) {
-                // Solid black contrast rim: AND = 0, XOR = 0
-                andPlane[byteIdx] &= static_cast<uint8_t>(~bit);
-                xorPlane[byteIdx] &= static_cast<uint8_t>(~bit);
-            }
-        }
-    }
-
-    using SetThreadCursorCreationScalingFn = UINT(WINAPI*)(UINT);
-    static const SetThreadCursorCreationScalingFn setCursorScaling = []() -> SetThreadCursorCreationScalingFn {
-        HMODULE hUser32 = GetModuleHandleW(L"user32.dll");
-        return hUser32
-            ? reinterpret_cast<SetThreadCursorCreationScalingFn>(GetProcAddress(hUser32, "SetThreadCursorCreationScaling"))
-            : nullptr;
-    }();
-    UINT prevScaling = 0;
-    if (setCursorScaling) {
-        prevScaling = setCursorScaling(1u /* CURSOR_CREATION_SCALING_NONE */);
-    }
-    HCURSOR hCur = CreateCursor(
-        GetModuleHandleW(nullptr),
-        std::clamp(hotX, 0, dim - 1),
-        std::clamp(hotY, 0, dim - 1),
-        dim, dim,
-        andPlane.data(),
-        xorPlane.data());
-    if (setCursorScaling && prevScaling != 0) {
-        setCursorScaling(prevScaling);
-    }
-    return hCur;
-}
-
 std::wstring Utf8ToWideLocal(const std::string& utf8) {
     if (utf8.empty()) return {};
     int len = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, nullptr, 0);
@@ -377,6 +296,40 @@ inline float SmoothStepLocal(float e0, float e1, float x) noexcept {
 
 inline int AlignUp64(int v) noexcept {
     return (v + 63) & ~63;
+}
+
+bool ContainsIgnoreCaseW(const wchar_t* haystack, const wchar_t* needle) {
+    if (!haystack || !needle || !*needle) return false;
+    const size_t nLen = wcslen(needle);
+    for (const wchar_t* p = haystack; *p; ++p) {
+        if (_wcsnicmp(p, needle, nLen) == 0) return true;
+    }
+    return false;
+}
+
+bool IsVirtualRemoteDisplayAdapter(const wchar_t* deviceString, const wchar_t* deviceId) {
+    static constexpr const wchar_t* kVirtualTokens[] = {
+        L"SudoMaker",
+        L"SudoVDA",
+        L"GameViewer",
+        L"Parsec Virtual",
+        L"ParsecVDA",
+        L"Virtual Display",
+        L"IddSample",
+        L"MttVDD",
+        L"ToDesk",
+        L"Oray",
+        L"Sunlogin",
+        L"RustDesk",
+        L"Spacedesk",
+        L"Amyuni"
+    };
+    for (const wchar_t* tok : kVirtualTokens) {
+        if (ContainsIgnoreCaseW(deviceString, tok) || ContainsIgnoreCaseW(deviceId, tok)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 } // namespace
@@ -414,22 +367,35 @@ void D3DRenderer::RefreshMonitorCache() {
     struct MonEntry {
         HMONITOR hMon;
         RECT rect;
+        std::wstring deviceName;
     };
     std::vector<MonEntry> found;
     EnumDisplayMonitors(
         nullptr, nullptr,
         [](HMONITOR hMon, HDC, LPRECT lprc, LPARAM data) -> BOOL {
             auto* vec = reinterpret_cast<std::vector<MonEntry>*>(data);
-            MONITORINFO mi{};
+            MONITORINFOEXW mi{};
             mi.cbSize = sizeof(mi);
             if (GetMonitorInfoW(hMon, &mi)) {
-                vec->push_back({ hMon, mi.rcMonitor });
+                vec->push_back({ hMon, mi.rcMonitor, mi.szDevice });
             } else if (lprc) {
-                vec->push_back({ hMon, *lprc });
+                vec->push_back({ hMon, *lprc, {} });
             }
             return TRUE;
         },
         reinterpret_cast<LPARAM>(&found));
+
+    // Identify attached virtual remote displays (e.g. Apollo SudoVDA, GameViewer, Parsec VDD, MttVDD).
+    std::vector<std::wstring> virtualDevices;
+    for (DWORD devIdx = 0; devIdx < 64; ++devIdx) {
+        DISPLAY_DEVICEW dd{};
+        dd.cb = sizeof(dd);
+        if (!EnumDisplayDevicesW(nullptr, devIdx, &dd, 0)) break;
+        if ((dd.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) == 0) continue;
+        if (IsVirtualRemoteDisplayAdapter(dd.DeviceString, dd.DeviceID)) {
+            virtualDevices.emplace_back(dd.DeviceName);
+        }
+    }
 
     const AutoHideTaskbarInfo autoHideTb = QueryAutoHideTaskbar();
 
@@ -438,7 +404,8 @@ void D3DRenderer::RefreshMonitorCache() {
     bool first = true;
     RECT uRect{ 0, 0, 1920, 1080 };
 
-    for (auto entry : found) {
+    size_t matchedVirtualMonitors = 0;
+    for (const auto& entry : found) {
         RECT raw = entry.rect;
         RECT safe = entry.rect;
         if (autoHideTb.enabled && (autoHideTb.hMon == nullptr || autoHideTb.hMon == entry.hMon)) {
@@ -460,6 +427,13 @@ void D3DRenderer::RefreshMonitorCache() {
         desc.bounds = safe;
         desc.dpiScale = QueryMonitorDpiScale(entry.hMon);
         desc.refreshHz = QueryMonitorRefreshHz(entry.hMon);
+        for (const auto& vDev : virtualDevices) {
+            if (_wcsicmp(entry.deviceName.c_str(), vDev.c_str()) == 0) {
+                desc.isVirtualDisplay = true;
+                ++matchedVirtualMonitors;
+                break;
+            }
+        }
         monitors_.push_back(desc);
 
         if (first) {
@@ -473,7 +447,57 @@ void D3DRenderer::RefreshMonitorCache() {
         }
     }
 
+    // If an attached virtual display adapter (e.g. Apollo SudoVDA) is cloned/mirrored onto a physical monitor,
+    // EnumDisplayMonitors reports only the primary cloned HMONITOR device name, so virtualDevices exceeds matchedVirtualMonitors.
+    hasMirroredVirtualDisplay_ = (virtualDevices.size() > matchedVirtualMonitors);
     virtualBounds_ = uRect;
+    staticCache_.valid = false;
+
+    // Refresh desktop DC after display topology changes (e.g. Apollo SudoVDA virtual monitor attach/switch)
+    if (screenDC_) {
+        HDC freshDc = GetDC(nullptr);
+        if (freshDc) {
+            ReleaseDC(nullptr, screenDC_);
+            screenDC_ = freshDc;
+        }
+    }
+
+    lastTopoSig_.monitorCount = GetSystemMetrics(SM_CMONITORS);
+    lastTopoSig_.vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+    lastTopoSig_.vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    lastTopoSig_.vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+    lastTopoSig_.vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    lastTopoSig_.valid = true;
+}
+
+bool D3DRenderer::EnsureMonitorCacheCurrent(POINT pt, ULONGLONG nowMs) {
+    TopologySignature curSig{};
+    curSig.monitorCount = GetSystemMetrics(SM_CMONITORS);
+    curSig.vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+    curSig.vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    curSig.vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+    curSig.vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    curSig.valid = true;
+
+    bool needRefresh = !lastTopoSig_.valid || (curSig != lastTopoSig_);
+    if (!needRefresh) {
+        bool foundPt = false;
+        for (const auto& m : monitors_) {
+            if (PtInRect(&m.rawBounds, pt)) {
+                foundPt = true;
+                break;
+            }
+        }
+        if (!foundPt && (nowMs - lastTopologyMissRefreshMs_ >= 200)) {
+            needRefresh = true;
+            lastTopologyMissRefreshMs_ = nowMs;
+        }
+    }
+
+    if (!needRefresh) return false;
+    RefreshMonitorCache();
+    RefreshOverlayTopmost();
+    return true;
 }
 
 bool D3DRenderer::InitializeDeviceOnly() {
@@ -585,8 +609,8 @@ bool D3DRenderer::InitializeOverlayWindow(HINSTANCE hInstance, bool excludeFromC
     return true;
 }
 
-void D3DRenderer::SetCaptureExclusion(bool excludeFromCapture) {
-    if (excludeFromCapture == excludeFromCapture_) return;
+bool D3DRenderer::SetCaptureExclusion(bool excludeFromCapture) {
+    if (excludeFromCapture == excludeFromCapture_) return false;
     excludeFromCapture_ = excludeFromCapture;
 #ifndef WDA_EXCLUDEFROMCAPTURE
 #define WDA_EXCLUDEFROMCAPTURE 0x00000011
@@ -596,6 +620,8 @@ void D3DRenderer::SetCaptureExclusion(bool excludeFromCapture) {
             SetWindowDisplayAffinity(hwnd, excludeFromCapture ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE);
         }
     }
+    staticCache_.valid = false;
+    return true;
 }
 
 void D3DRenderer::RefreshOverlayTopmost() {
@@ -682,6 +708,39 @@ void D3DRenderer::TrimIdleMemory() {
         ReleaseDib();
         EnsureDibCapacity(kBaseDibSide, kBaseDibSide);
     }
+}
+
+bool D3DRenderer::CommitLayeredWindow(size_t windowIdx, POINT ptDst, SIZE sz, bool moveOnly) {
+    if (windowIdx >= overlayHwnds_.size()) return false;
+    HWND hwnd = overlayHwnds_[windowIdx];
+    if (!hwnd || !IsWindow(hwnd) || !memDC_) return false;
+
+    if (moveOnly) {
+        if (UpdateLayeredWindow(hwnd, nullptr, &ptDst, nullptr, nullptr, nullptr, 0, nullptr, 0)) {
+            return true;
+        }
+        // Move-only failed (e.g. after screenshot/desktop transition): fall through to full ULW_ALPHA recovery.
+        staticCache_.valid = false;
+    }
+
+    BLENDFUNCTION bf{};
+    bf.BlendOp = AC_SRC_OVER;
+    bf.SourceConstantAlpha = 255;
+    bf.AlphaFormat = AC_SRC_ALPHA;
+    POINT ptSrc{ 0, 0 };
+    if (UpdateLayeredWindow(hwnd, screenDC_, &ptDst, &sz, memDC_, &ptSrc, 0, &bf, ULW_ALPHA)) {
+        return true;
+    }
+
+    // Recovery path: re-acquire desktop DC, ensure WS_VISIBLE + HWND_TOPMOST, and retry once
+    HDC freshDc = GetDC(nullptr);
+    if (freshDc) {
+        if (screenDC_) ReleaseDC(nullptr, screenDC_);
+        screenDC_ = freshDc;
+    }
+    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    SetWindowPos(hwnd, HWND_TOPMOST, ptDst.x, ptDst.y, sz.cx, sz.cy, SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
+    return UpdateLayeredWindow(hwnd, screenDC_, &ptDst, &sz, memDC_, &ptSrc, 0, &bf, ULW_ALPHA) != FALSE;
 }
 
 void D3DRenderer::SubmitTransparentOneByOne(size_t windowIdx) {
@@ -819,8 +878,9 @@ std::vector<RECT> D3DRenderer::ComputeDisjointOverlayTiles(
     const float glowRadius = std::max(3.6f * dpi, rHead * glowScale);
     const float fluidPad = (trailStyle == 4) ? (rHead * 0.45f) : 0.0f;
 
-    if (showArrow) {
-        const float maxCursorR = cursorSize * 1.55f + 10.0f * dpi + 2.0f;
+    if (showArrow || cfg.breathingEffect) {
+        const float breathPad = cfg.breathingEffect ? (12.0f * dpi) : 0.0f;
+        const float maxCursorR = cursorSize * 1.55f + 10.0f * dpi + breathPad + 2.0f;
         addBox(snap.headX - maxCursorR, snap.headY - maxCursorR,
                snap.headX + maxCursorR, snap.headY + maxCursorR);
     }
@@ -1008,41 +1068,56 @@ bool D3DRenderer::RenderFrame(
     const AppConfig& cfg,
     bool showArrow,
     bool visible,
-    bool forceSubmit) {
+    bool forceSubmit,
+    const BackdropSnapshot* backdrop) {
 
     (void)forceSubmit;
     if (!cfg.gpuAcceleration) gpu_.Disable();
     if (overlayHwnds_.empty() || !IsWindow(overlayHwnds_[0]) || !memDC_) return true;
 
+    const bool hasHeadDecoration = showArrow || cfg.breathingEffect;
     const bool hasAnything = visible &&
                              (snap.masterOpacity > 0.002f) &&
-                             (showArrow || !snap.trail.empty() || !snap.sparks.empty() || snap.clickPulse > 0.001f);
+                             (hasHeadDecoration || !snap.trail.empty() || !snap.sparks.empty() || snap.clickPulse > 0.001f);
 
     if (!hasAnything) {
         SubmitAllTransparent();
         return true;
     }
 
-    // Clamp dirty rect against virtual bounds (respecting 1px auto-hide taskbar inset on single-monitor spans)
+    // Clamp dirty rect against virtual bounds (respecting 1px auto-hide taskbar inset on single-monitor spans).
+    // If headPt falls outside cached bounds (e.g. hot-plugged Apollo SudoVDA virtual display),
+    // immediately expand with the live monitor rect so the pointer is never clipped to empty.
     RECT clampBounds = virtualBounds_;
-    if (!monitors_.empty()) {
-        POINT headPt{ static_cast<LONG>(std::lround(snap.headX)), static_cast<LONG>(std::lround(snap.headY)) };
-        for (const auto& m : monitors_) {
-            if (PtInRect(&m.rawBounds, headPt)) {
-                // If entire dirty rect lies within this single monitor, preserve its exact 1px safe inset
-                if (snap.minX >= static_cast<float>(m.rawBounds.left) - 4.0f &&
-                    snap.maxX <= static_cast<float>(m.rawBounds.right) + 4.0f &&
-                    snap.minY >= static_cast<float>(m.rawBounds.top) - 4.0f &&
-                    snap.maxY <= static_cast<float>(m.rawBounds.bottom) + 4.0f) {
-                    clampBounds = m.bounds;
-                }
-                break;
+    POINT headPt{ static_cast<LONG>(std::lround(snap.headX)), static_cast<LONG>(std::lround(snap.headY)) };
+    bool headInCachedMonitor = false;
+    for (const auto& m : monitors_) {
+        if (PtInRect(&m.rawBounds, headPt)) {
+            headInCachedMonitor = true;
+            // If entire dirty rect lies within this single monitor, preserve its exact 1px safe inset
+            if (snap.minX >= static_cast<float>(m.rawBounds.left) - 4.0f &&
+                snap.maxX <= static_cast<float>(m.rawBounds.right) + 4.0f &&
+                snap.minY >= static_cast<float>(m.rawBounds.top) - 4.0f &&
+                snap.maxY <= static_cast<float>(m.rawBounds.bottom) + 4.0f) {
+                clampBounds = m.bounds;
             }
+            break;
+        }
+    }
+    if (!headInCachedMonitor) {
+        HMONITOR liveMon = MonitorFromPoint(headPt, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO liveMi{};
+        liveMi.cbSize = sizeof(liveMi);
+        if (liveMon && GetMonitorInfoW(liveMon, &liveMi)) {
+            clampBounds.left   = std::min(clampBounds.left,   liveMi.rcMonitor.left);
+            clampBounds.top    = std::min(clampBounds.top,    liveMi.rcMonitor.top);
+            clampBounds.right  = std::max(clampBounds.right,  liveMi.rcMonitor.right);
+            clampBounds.bottom = std::max(clampBounds.bottom, liveMi.rcMonitor.bottom);
         }
     }
 
     std::vector<RECT> tiles = ComputeDisjointOverlayTiles(
-        snap, cfg, showArrow, clampBounds, kMaxDibPixels, kMaxDibSide, kMaxOverlayWindows);
+        snap, cfg, hasHeadDecoration, clampBounds, kMaxDibPixels, kMaxDibSide, kMaxOverlayWindows);
     if (tiles.empty()) {
         SubmitAllTransparent();
         return true;
@@ -1113,10 +1188,13 @@ bool D3DRenderer::RenderFrame(
         w = std::min(w, dibW_);
         h = std::min(h, dibH_);
 
+        const bool backdropInvertActive =
+            cfg.realInvertCursor && showArrow && !customSkinActive && backdrop && backdrop->Valid();
         const bool staticEligible =
             showArrow &&
             !customSkinActive &&
             !cfg.breathingEffect &&
+            !backdropInvertActive &&
             snap.morph == 0.0f &&
             snap.trail.empty() &&
             snap.sparks.empty() &&
@@ -1147,8 +1225,11 @@ bool D3DRenderer::RenderFrame(
             staticCache_.customAccentHex == cfg.customAccentHex &&
             staticCache_.customTrailHex == cfg.customTrailHex) {
             POINT ptDst{ x0, y0 };
-            UpdateLayeredWindow(overlayHwnds_[0], nullptr, &ptDst, nullptr, nullptr, nullptr, 0, nullptr, 0);
-            return true;
+            SIZE sz{ w, h };
+            if (CommitLayeredWindow(0, ptDst, sz, true)) {
+                return true;
+            }
+            // Fall through to full re-render on recovery
         }
 
         RasterTarget target{};
@@ -1163,19 +1244,18 @@ bool D3DRenderer::RenderFrame(
         // A resting bitmap is reused by subsequent moves. Avoid waking a GPU
         // for that one-off draw unless the user selected GPU-only rendering.
         rasterizer_.RenderToBuffer(target, snap, cfg, rasterShowArrow,
-                                   staticEligible && cfg.cpuRendering ? nullptr : &gpu_);
+                                   staticEligible && cfg.cpuRendering ? nullptr : &gpu_,
+                                   backdrop);
         if (customSkinActive && activeSkinFrame && skinOpacity > 0.002f) {
             CustomSkinManager::CompositeFrame(target, *activeSkinFrame, snap.headX, snap.headY, skinTargetPx, skinOpacity);
         }
 
         POINT ptDst{ x0, y0 };
-        POINT ptSrc{ 0, 0 };
         SIZE sz{ w, h };
-        BLENDFUNCTION bf{};
-        bf.BlendOp = AC_SRC_OVER;
-        bf.SourceConstantAlpha = 255;
-        bf.AlphaFormat = AC_SRC_ALPHA;
-        UpdateLayeredWindow(overlayHwnds_[0], screenDC_, &ptDst, &sz, memDC_, &ptSrc, 0, &bf, ULW_ALPHA);
+        if (!CommitLayeredWindow(0, ptDst, sz, false)) {
+            staticCache_.valid = false;
+            return false;
+        }
 
         overlayHasContent_[0] = true;
         overlayCommittedBlank_[0] = false;
@@ -1253,14 +1333,16 @@ bool D3DRenderer::RenderFrame(
         target.originY = static_cast<float>(y0);
         target.clearBeforeDraw = true;
 
-        rasterizer_.RenderToBuffer(target, snap, cfg, rasterShowArrow, &gpu_);
+        rasterizer_.RenderToBuffer(target, snap, cfg, rasterShowArrow, &gpu_, backdrop);
         if (customSkinActive && activeSkinFrame && skinOpacity > 0.002f) {
             CustomSkinManager::CompositeFrame(target, *activeSkinFrame, snap.headX, snap.headY, skinTargetPx, skinOpacity);
         }
 
         POINT ptDst{ x0, y0 };
         SIZE sz{ w, h };
-        UpdateLayeredWindow(overlayHwnds_[i], screenDC_, &ptDst, &sz, memDC_, &ptSrc, 0, &bf, ULW_ALPHA);
+        if (!CommitLayeredWindow(i, ptDst, sz, false)) {
+            return false;
+        }
         overlayHasContent_[i] = true;
         overlayCommittedBlank_[i] = false;
     }
@@ -1289,6 +1371,24 @@ float D3DRenderer::GetRefreshHzAt(POINT pt) const {
         }
     }
     return monitors_.empty() ? 60.0f : monitors_[0].refreshHz;
+}
+
+bool D3DRenderer::IsPointOnVirtualDisplay(POINT pt) const {
+    if (hasMirroredVirtualDisplay_) return true;
+    for (const auto& m : monitors_) {
+        if (PtInRect(&m.rawBounds, pt)) {
+            return m.isVirtualDisplay;
+        }
+    }
+    return false;
+}
+
+bool D3DRenderer::HasAnyVirtualDisplay() const {
+    if (hasMirroredVirtualDisplay_) return true;
+    for (const auto& m : monitors_) {
+        if (m.isVirtualDisplay) return true;
+    }
+    return false;
 }
 
 bool D3DRenderer::BuildCustomHardwareCursors(
@@ -1363,8 +1463,8 @@ bool D3DRenderer::BuildCustomHardwareCursors(
 
         const int dim = kMaxDim;
         float bakeScale = 1.0f;
-        if (rawReq > static_cast<float>(kMaxDim)) {
-            bakeScale = static_cast<float>(kMaxDim - 2) / std::max(rawNeedW, rawNeedH);
+        if (rawReq > static_cast<float>(dim)) {
+            bakeScale = static_cast<float>(dim - 2) / std::max(rawNeedW, rawNeedH);
             minX *= bakeScale;
             maxX *= bakeScale;
             minY *= bakeScale;
@@ -1395,6 +1495,8 @@ bool D3DRenderer::BuildCustomHardwareCursors(
         bakeCfg.speedColors = false;
         bakeCfg.slashEffect = false;
         bakeCfg.sparkParticles = false;
+        bakeCfg.breathingEffect = false;
+        bakeCfg.realInvertCursor = false;
 
         MotionSnapshot snap{};
         snap.dpiScale = finalDpi;
@@ -1419,7 +1521,7 @@ bool D3DRenderer::BuildCustomHardwareCursors(
         rt.originX = 0.0f;
         rt.originY = 0.0f;
         rt.clearBeforeDraw = true;
-        rasterizer_.RenderToBuffer(rt, snap, bakeCfg, true);
+        rasterizer_.RenderToBuffer(rt, snap, bakeCfg, true, nullptr);
 
         const size_t pixelCount = static_cast<size_t>(dim) * static_cast<size_t>(dim);
         for (size_t p = 0; p < pixelCount; ++p) {
@@ -1444,17 +1546,7 @@ bool D3DRenderer::BuildCustomHardwareCursors(
                 straightBuf[p * 4 + 3] = a;
             }
         }
-
-        HCURSOR hCur = nullptr;
-        const bool useRealInvert =
-            cfg.realInvertCursor &&
-            cfg.cursorStyle != CursorStyle::Native &&
-            cfg.cursorStyle != CursorStyle::CustomSkin;
-        if (useRealInvert) {
-            hCur = CreateRealInvertMonochromeCursor(dim, hotX, hotY, premulBuf.data());
-        } else {
-            hCur = CreateStraightAlphaHardwareCursor(dim, hotX, hotY, straightBuf.data());
-        }
+        HCURSOR hCur = CreateStraightAlphaHardwareCursor(dim, hotX, hotY, straightBuf.data());
         if (!hCur) {
             cleanupTemp();
             return false;
@@ -1464,13 +1556,14 @@ bool D3DRenderer::BuildCustomHardwareCursors(
         tempMetrics[i] = { dim, { hotX, hotY }, bakeScale };
 
         if (wantPreview) {
+            const uint8_t* previewSrc = straightBuf.data();
             const UINT col = static_cast<UINT>(i % 4);
             const UINT row = static_cast<UINT>(i / 4);
             const UINT offX = col * kCellSize + (kCellSize - static_cast<UINT>(dim)) / 2;
             const UINT offY = row * kCellSize + (kCellSize - static_cast<UINT>(dim)) / 2;
             for (int y = 0; y < dim; ++y) {
                 for (int x = 0; x < dim; ++x) {
-                    const uint8_t* sp = straightBuf.data() + (static_cast<size_t>(y) * static_cast<size_t>(dim) + x) * 4u;
+                    const uint8_t* sp = previewSrc + (static_cast<size_t>(y) * static_cast<size_t>(dim) + x) * 4u;
                     const float a = static_cast<float>(sp[3]) / 255.0f;
                     if (a <= 0.001f) continue;
                     size_t dstIdx = (static_cast<size_t>(offY + y) * kPreviewW + (offX + x)) * 4u;
@@ -1532,6 +1625,58 @@ bool D3DRenderer::RenderVerificationSheet(const std::wstring& outPngPath, const 
         { ThemePreset::Invert,   CursorStyle::PaperPlane, TrailStyle::Comet, 24,  28,  36,  "#DCE4F0", "#7EC8FF" }
     };
 
+    // Pre-build a synthetic verification backdrop for row 5 (ThemePreset::Invert) showing
+    // dark / split black-white / mid-gray / light backgrounds to verify subpixel AA inversion.
+    BackdropSnapshot sheetBackdrop{};
+    sheetBackdrop.originX = 0;
+    sheetBackdrop.originY = 0;
+    sheetBackdrop.width = static_cast<int>(totalW);
+    sheetBackdrop.height = static_cast<int>(totalH);
+    sheetBackdrop.seq = 1;
+    sheetBackdrop.bgra.resize(static_cast<size_t>(totalW) * totalH * 4u, 255u);
+    auto evalSheetBg = [&](UINT x, UINT y, uint8_t& outR, uint8_t& outG, uint8_t& outB) {
+        UINT r = std::min(y / cellH, rows - 1);
+        if ((x % cellW == 0) || (y % cellH == 0)) {
+            outR = 90; outG = 80; outB = 75;
+            return;
+        }
+        if (r == 5) {
+            UINT c = std::min(x / cellW, cols - 1);
+            UINT lx = x % cellW;
+            if (c == 0) {
+                // Split black/white right through the resting PaperPlane body
+                bool whiteSide = (lx >= 224);
+                outR = whiteSide ? 250 : 16;
+                outG = whiteSide ? 250 : 18;
+                outB = whiteSide ? 252 : 24;
+            } else if (c == 1) {
+                // Pure white paper background
+                outR = 250; outG = 250; outB = 252;
+            } else if (c == 2) {
+                // Neutral mid-gray (#808080) stress test
+                outR = 128; outG = 128; outB = 128;
+            } else {
+                // Deep dark canvas
+                outR = 18; outG = 20; outB = 26;
+            }
+            return;
+        }
+        outR = rowSpecs[r].bgR;
+        outG = rowSpecs[r].bgG;
+        outB = rowSpecs[r].bgB;
+    };
+    for (UINT y = 0; y < totalH; ++y) {
+        for (UINT x = 0; x < totalW; ++x) {
+            uint8_t br = 0, bg = 0, bb = 0;
+            evalSheetBg(x, y, br, bg, bb);
+            size_t idx = (static_cast<size_t>(y) * totalW + x) * 4u;
+            sheetBackdrop.bgra[idx + 0] = bb;
+            sheetBackdrop.bgra[idx + 1] = bg;
+            sheetBackdrop.bgra[idx + 2] = br;
+            sheetBackdrop.bgra[idx + 3] = 255;
+        }
+    }
+
     const float morphStages[cols] = { 0.0f, 0.35f, 0.72f, 1.0f };
     const float dpi = 1.5f;
 
@@ -1540,6 +1685,7 @@ bool D3DRenderer::RenderVerificationSheet(const std::wstring& outPngPath, const 
         cfg.preset = rowSpecs[r].preset;
         cfg.cursorStyle = rowSpecs[r].cStyle;
         cfg.trailStyle = rowSpecs[r].tStyle;
+        cfg.realInvertCursor = (rowSpecs[r].preset == ThemePreset::Invert);
         cfg.customColorHex = rowSpecs[r].customColor;
         cfg.customAccentHex = rowSpecs[r].customAccent;
 
@@ -1616,18 +1762,18 @@ bool D3DRenderer::RenderVerificationSheet(const std::wstring& outPngPath, const 
             rt.clipW = static_cast<int>(cellW - 8);
             rt.clipH = static_cast<int>(cellH - 8);
             rt.clearBeforeDraw = false;
-            rasterizer_.RenderToBuffer(rt, snap, cfg, true);
+            rasterizer_.RenderToBuffer(rt, snap, cfg, true, nullptr, cfg.realInvertCursor ? &sheetBackdrop : nullptr);
         }
     }
 
     std::vector<uint8_t> finalImg(static_cast<size_t>(totalW) * totalH * 4u, 255u);
     for (UINT y = 0; y < totalH; ++y) {
-        UINT r = std::min(y / cellH, rows - 1);
         for (UINT x = 0; x < totalW; ++x) {
-            bool border = (x % cellW == 0) || (y % cellH == 0);
-            float bgB = border ? 75.0f : static_cast<float>(rowSpecs[r].bgB);
-            float bgG = border ? 80.0f : static_cast<float>(rowSpecs[r].bgG);
-            float bgR = border ? 90.0f : static_cast<float>(rowSpecs[r].bgR);
+            uint8_t br = 0, bg = 0, bb = 0;
+            evalSheetBg(x, y, br, bg, bb);
+            float bgB = static_cast<float>(bb);
+            float bgG = static_cast<float>(bg);
+            float bgR = static_cast<float>(br);
 
             size_t idx = (static_cast<size_t>(y) * totalW + x) * 4u;
             float sB = static_cast<float>(premul[idx + 0]);

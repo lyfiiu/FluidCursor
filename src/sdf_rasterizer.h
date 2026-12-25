@@ -1,5 +1,6 @@
 #pragma once
 
+#include "backdrop_sampler.h"
 #include "config.h"
 #include "motion_engine.h"
 #include "gpu_tiles.h"
@@ -36,7 +37,8 @@ public:
         const MotionSnapshot& snap,
         const AppConfig& cfg,
         bool showArrow,
-        GpuTiles* gpu = nullptr);
+        GpuTiles* gpu = nullptr,
+        const BackdropSnapshot* backdrop = nullptr);
 
     size_t LastGpuTiles() const { return lastGpuTiles_; }
     size_t LastCpuTiles() const { return lastCpuTiles_; }

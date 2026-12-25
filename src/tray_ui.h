@@ -62,6 +62,7 @@ enum TrayCmd : UINT {
     CMD_TOGGLE_AUTOSTART    = 1031,
     CMD_INSTALL_UIACCESS    = 1032,
     CMD_CHECK_UPDATES       = 1033,
+    CMD_UPDATE_RESTART      = 1034,
     CMD_RESTORE_CURSOR      = 1040,
     CMD_EXIT                = 1099
 };
@@ -69,6 +70,8 @@ enum TrayCmd : UINT {
 constexpr UINT WM_TRAY_ICON = WM_APP + 101;
 constexpr int HOTKEY_TOGGLE_ID = 1;
 constexpr int HOTKEY_SETTINGS_ID = 2;
+
+enum class UpdateState : UINT { Idle, Checking, Downloading, Ready };
 
 class TrayUI {
 public:
@@ -80,6 +83,8 @@ public:
 
     void SetVisible(bool visible, bool enabled, ThemePreset preset);
     bool IsVisible() const { return added_; }
+
+    UpdateState updateState = UpdateState::Idle;
 
     void UpdateTooltip(bool enabled, ThemePreset preset);
     HICON Icon() const { return icon_; }

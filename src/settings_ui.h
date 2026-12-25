@@ -28,6 +28,7 @@ struct SettingsCallbacks {
     std::function<void()> onToggleUIAccess;
     std::function<void()> onCheckUpdates;
     std::function<void()> onSettingsClosed;
+    std::function<bool(bool isSettingsHotkey, const std::string& spec)> onTryRegisterHotkey;
 };
 
 class SettingsUI {
@@ -46,6 +47,7 @@ public:
 
     // Sync UI when config/enabled changes externally (hotkey, tray menu, config.json hot-reload)
     void SyncFromState(bool enabled, const AppConfig& cfg, bool autoStart, bool uiAccessActive);
+    void SetHotkeyConflicts(bool toggleConflict, bool settingsConflict);
 
     void Close();
     bool IsOpen() const { return hwnd_ != nullptr && IsWindow(hwnd_); }
@@ -114,6 +116,7 @@ private:
     int activeSliderId_ = -1;
     int pressedIndex_ = -1;
     int capturingHotkeyId_ = -1; // -1 = none, 0 = toggleHotkey, 1 = settingsHotkey
+    bool hotkeyConflict_[2]{ false, false };
     bool trackingMouse_ = false;
     std::wstring lastTooltipText_;
 

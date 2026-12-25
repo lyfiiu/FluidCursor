@@ -3,6 +3,16 @@ import AppKit
 final class StatusMenuController: NSObject {
     private var statusItem: NSStatusItem?
     weak var core: FluidCore?
+    let updater = MacUpdater()
+    private weak var updateItem: NSMenuItem?
+
+    private func showState(_ state: MacUpdater.State) {
+        updateItem?.title = state.title
+        updateItem?.action = state.enabled ? #selector(updateSelected) : nil
+        updateItem?.isEnabled = state.enabled
+    }
+
+    @objc private func updateSelected() { updater.select() }
 
     func install(core: FluidCore) {
         self.core = core
@@ -19,6 +29,7 @@ final class StatusMenuController: NSObject {
         item.menu = menu
         item.isVisible = true
         statusItem = item
+        updater.onChange = { [weak self] state in self?.showState(state) }
         if ProcessInfo.processInfo.arguments.contains("--debug") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
                 let ok = item.button != nil
@@ -73,6 +84,12 @@ final class StatusMenuController: NSObject {
                                  action: #selector(openConfig), keyEquivalent: "")
         cfgItem.target = self
         menu.addItem(cfgItem)
+
+        let update = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        update.target = self
+        menu.addItem(update)
+        updateItem = update
+        showState(updater.state)
 
         let cursorItem = NSMenuItem(title: "恢复系统光标（应急）",
                                     action: #selector(restoreCursor), keyEquivalent: "")

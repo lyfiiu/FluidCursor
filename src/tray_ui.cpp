@@ -371,7 +371,20 @@ void TrayUI::ShowContextMenu(
     AppendMenuW(menu, MF_STRING | (IsAutoStartEnabled() ? MF_CHECKED : 0),
                 CMD_TOGGLE_AUTOSTART, fc::i18n::Tr(L"Start with Windows"));
     std::wstring updLabel = std::wstring(fc::i18n::Tr(L"Check updates (v")) + kAppVersionW + L")...";
-    AppendMenuW(menu, MF_STRING, CMD_CHECK_UPDATES, updLabel.c_str());
+    switch (updateState) {
+    case UpdateState::Checking:
+        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, fc::i18n::Tr(L"Checking for updates..."));
+        break;
+    case UpdateState::Downloading:
+        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, fc::i18n::Tr(L"Downloading update..."));
+        break;
+    case UpdateState::Ready:
+        AppendMenuW(menu, MF_STRING, CMD_UPDATE_RESTART, fc::i18n::Tr(L"Update and restart"));
+        break;
+    default:
+        AppendMenuW(menu, MF_STRING, CMD_CHECK_UPDATES, updLabel.c_str());
+        break;
+    }
     AppendMenuW(menu, MF_STRING, CMD_RESTORE_CURSOR, fc::i18n::Tr(L"Restore cursors"));
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, CMD_EXIT, fc::i18n::Tr(L"Exit and restore native cursor"));

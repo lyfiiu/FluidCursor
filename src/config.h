@@ -65,31 +65,31 @@ struct ThemeColors {
 
 struct AppConfig {
     std::string language = "auto";
-    ThemePreset preset = ThemePreset::Mist;
+    ThemePreset preset = ThemePreset::Invert;
     CursorStyle cursorStyle = CursorStyle::Skydive;
-    TrailStyle trailStyle = TrailStyle::Comet;
-    MorphAnimStyle morphAnimation = MorphAnimStyle::Grow;
+    TrailStyle trailStyle = TrailStyle::Minimal;
+    MorphAnimStyle morphAnimation = MorphAnimStyle::Spin;
 
     // Geometry in logical DIPs (automatically scaled by monitor DPI)
     float arrowSize = 22.0f;        // Overall cursor size in DIPs
-    float trailWidth = 10.5f;       // Trail head diameter in DIPs
-    float trailDurationMs = 175.0f; // Trail lifetime in milliseconds (or shutter scale in physics mode)
-    float trailOpacity = 0.42f;     // Peak trail opacity [0.05..1.0]
+    float trailWidth = 16.0f;       // Trail head diameter in DIPs
+    float trailDurationMs = 145.0f; // Trail lifetime in milliseconds (or shutter scale in physics mode)
+    float trailOpacity = 0.46f;     // Peak trail opacity [0.05..1.0]
     bool speedColors = false;       // Brighten and densify the trail as speed rises
     float arrowOpacity = 0.94f;     // Rest cursor opacity [0.2..1.0]
 
     // Velocity-driven morph tuning (logical DIPs/sec)
-    float morphStartSpeed = 240.0f; // Below this: crisp cursor with zero trail
+    float morphStartSpeed = 260.0f; // Below this: crisp cursor with zero trail
     float morphFullSpeed = 1050.0f; // Above this: fully morphed into fluid trail
     bool slashEffect = false;       // Fine blade core and directional flare during fast swipes
-    float morphInMs = 75.0f;        // Smooth shape-aligned melt into trail on swipe
-    float morphOutMs = 135.0f;      // Smooth, natural bloom/grow back on stop
+    float morphInMs = 70.0f;        // Smooth shape-aligned melt into trail on swipe
+    float morphOutMs = 125.0f;      // Smooth, natural bloom/grow back on stop
 
     // Behavior & performance toggles
     bool hideSystemArrow = true;
     bool enableTrail = true;          // Render fluid trail behind fast cursor movement
     bool enableMorph = true;          // Melt cursor into trail during fast movement (false = keep crisp cursor)
-    bool realInvertCursor = false;    // True Windows 1-bit hardware XOR background-inverting cursor
+    bool realInvertCursor = true;     // Subpixel anti-aliased real-time background-inverting cursor
     bool breathingEffect = false;     // Subtle sinusoidal breathing glow pulse while resting
     bool pauseInFullscreen = true;
     bool clickPulse = true;
@@ -98,7 +98,7 @@ struct AppConfig {
     bool shakeToLocate = false;       // macOS-style shake cursor rapidly to enlarge & locate
     bool cpuRendering = true;         // Participate in tile shading while the GPU is running
     bool gpuAcceleration = true;      // Optional D3D11 compute, with same-frame CPU fallback
-    bool excludeFromCapture = false;  // Hide overlay cursor from screenshots / screen capture (WDA_EXCLUDEFROMCAPTURE)
+    bool excludeFromCapture = true;   // Hide overlay cursor from screenshots / screen capture (WDA_EXCLUDEFROMCAPTURE)
     bool hardwareCursorMode = false;  // Synthesize 32bpp ARGB hardware cursors for physical 0ms pointer latency
     bool autoHardwareCursorInRemote = true; // Automatically enable 0ms hardware cursor mode during Parsec / RDP remote sessions
     float remoteCursorScale = 0.55f;  // Scale multiplier [0.20..2.50] for remote hardware cursor sessions (Parsec/RDP)
@@ -106,16 +106,16 @@ struct AppConfig {
     std::string toggleHotkey = "Ctrl+Alt+M";
     std::string settingsHotkey = "Ctrl+Alt+S";
     bool hideTrayIcon = false;        // Hide taskbar tray icon (reopen settings via hotkey or re-launching exe)
-    float glowStrength = 0.16f;
+    float glowStrength = 0.14f;
     bool sparkParticles = false;      // Emit short-lived sparks behind fast pointer movement
     float autoHideDelaySec = 0.0f;    // 0 = disabled; >0 = smoothly fade out cursor after N idle seconds
     int maxTrailNodes = 48;           // 12..128 spline nodes (higher = zero segmentation on fast wide arcs)
     std::vector<std::string> disabledProcesses; // Foreground process names where FluidCursor pauses automatically
 
     // Explicit HEX colors (synchronized transparently by ApplyPreset; edited directly in Custom mode)
-    std::string customColorHex = "#E3E8F2";
-    std::string customAccentHex = "#4B5568";
-    std::string customTrailHex = "#A8B2C2";
+    std::string customColorHex = "#1E222B";
+    std::string customAccentHex = "#FFFFFF";
+    std::string customTrailHex = "#3D4454";
 
     // Optional path to user-imported .cur / .ani / .png cursor skin or folder (active when cursorStyle == CustomSkin)
     std::string customSkinPath = "";

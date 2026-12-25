@@ -265,11 +265,24 @@ CursorShape MatchGrabCursor(HCURSOR cursor) {
 struct PanFeatures {
     uint64_t silhouette = 0;
     uint64_t dark = 0;
+    uint64_t light = 0;
     int aspect = 0;
     bool inverted = false;
     uint64_t inverseKey = 0;
     uint64_t normalKey = 0;
 };
+
+uint64_t TransposeCells(uint64_t cells) {
+    uint64_t t = 0;
+    for (int y = 0; y < 8; ++y) {
+        for (int x = 0; x < 8; ++x) {
+            if (cells & (1ULL << (y * 8 + x))) {
+                t |= 1ULL << (x * 8 + y);
+            }
+        }
+    }
+    return t;
+}
 
 PanFeatures ReadPanFeatures(HCURSOR cursor) {
     ICONINFO info{};
@@ -337,7 +350,7 @@ PanFeatures ReadPanFeatures(HCURSOR cursor) {
             const int ch = bottom - top + 1;
             if ((cw >= 5 && ch >= 5) || (pureInverse && cw >= 2 && ch >= 2)) {
                 out.inverted = pureInverse;
-                int cTot[64]{}, cDark[64]{};
+                int cTot[64]{}, cDark[64]{}, cLight[64]{};
                 if (!pureInverse) out.normalKey = 14695981039346656037ULL;
                 for (int y = 0; y < 32; ++y) {
                     const int row = (top + (2 * y + 1) * ch / 64) * w + left;
@@ -348,11 +361,13 @@ PanFeatures ReadPanFeatures(HCURSOR cursor) {
                         const int cell = (y / 4) * 8 + x / 4;
                         ++cTot[cell];
                         if (p == 1) ++cDark[cell];
+                        else if (p == 2) ++cLight[cell];
                     }
                 }
                 for (int i = 0; i < 64; ++i) {
                     if (cTot[i] >= 6) out.silhouette |= 1ULL << i;
                     if (cDark[i] >= 3) out.dark |= 1ULL << i;
+                    if (cLight[i] >= 3) out.light |= 1ULL << i;
                 }
                 out.aspect = 100 * cw / ch;
                 if (pureInverse) {
@@ -518,6 +533,29 @@ CursorShape MatchPanCursor(HCURSOR cursor) {
     if (exact != CursorShape::Count) return exact;
     if (!f.aspect || !f.silhouette || !f.dark) return CursorShape::Count;
 
+    // Recognize outlined spreadsheet Cell '+' cursors (including slimmer web cursors such as
+    // WPS Web / kdocs.cn, Feishu, and Tencent Sheets) BEFORE fuzzy resize matching, so a slim
+    // symmetric white-filled '+' can never be misclassified as ColResize (<-|->).
+    {
+        const uint64_t tSil = TransposeCells(f.silhouette);
+        const uint64_t tDark = TransposeCells(f.dark);
+        const bool emptyCorners = (f.silhouette & 0xc3c300000000c3c3ULL) == 0ULL;
+        const bool solidCenter  = (f.silhouette & 0x0000001818000000ULL) == 0x0000001818000000ULL;
+        const bool reachesVert  = (f.silhouette & 0x1800000000000000ULL) != 0ULL &&
+                                  (f.silhouette & 0x0000000000000018ULL) != 0ULL;
+        const bool reachesHorz  = (f.silhouette & 0x0000008080000000ULL) != 0ULL &&
+                                  (f.silhouette & 0x0000000101000000ULL) != 0ULL;
+        const bool symmetric90  = (std::popcount(f.silhouette ^ tSil) <= 4) &&
+                                  (std::popcount(f.dark ^ tDark) <= 4);
+        const bool hasWhiteBody = (std::popcount(f.light) >= 6) &&
+                                  ((f.light & 0x0000001818000000ULL) != 0ULL);
+        if (f.aspect >= 88 && f.aspect <= 112 &&
+            emptyCorners && solidCenter && reachesVert && reachesHorz &&
+            symmetric90 && hasWhiteBody) {
+            return CursorShape::Cell;
+        }
+    }
+
     struct PanRef {
         uint64_t sil;
         uint64_t dark;
@@ -571,9 +609,13 @@ CursorShape MatchPanCursor(HCURSOR cursor) {
         { 0x3c7ef3fbdfcf7e3cULL, 0x3c7ef3fbdfcf7e3cULL, 100, CursorShape::No,        10 }
     };
 
+    const bool hasHorzArrows = std::popcount(f.silhouette & 0x0000420000420000ULL) >= 3;
+    const bool hasVertArrows = std::popcount(f.silhouette & 0x0024000000002400ULL) >= 3;
     int bestDist = 999;
     CursorShape bestShape = CursorShape::Count;
     for (const auto& ref : kRefs) {
+        if (ref.shape == CursorShape::ColResize && !hasHorzArrows) continue;
+        if (ref.shape == CursorShape::RowResize && !hasVertArrows) continue;
         const int dSil = std::popcount(f.silhouette ^ ref.sil);
         const int dDark = std::popcount(f.dark ^ ref.dark);
         const int dAsp = std::abs(f.aspect - ref.aspect) / 6;
@@ -664,11 +706,10 @@ bool IsBandAboveSelf(DWORD targetBand, DWORD selfBand) {
     }
 
     if (selfBand == kZbidUIAccess) {
-        // ZBID_UIACCESS renders above standard immersive/shell/system-tools bands,
-        // but still sits below Genuine Windows, Restricted, Lock, and Above-Lock UX bands.
-        return targetBand == kZbidGenuineWindows ||
-               targetBand == kZbidImmersiveRestricted ||
-               targetBand == kZbidLock ||
+        // ZBID_UIACCESS (2) sits at the top of the user desktop band hierarchy, strictly above
+        // ZBID_SYSTEM_TOOLS (16), ZBID_IMMERSIVE_RESTRICTED (15), and ZBID_GENUINE_WINDOWS (14).
+        // Only Lock / Above-Lock UX bands (and explicit security processes) sit strictly above it.
+        return targetBand == kZbidLock ||
                targetBand == kZbidAboveLockUX ||
                targetBand > kZbidAboveLockUX;
     }
@@ -904,6 +945,10 @@ void CursorGuard::EmergencyRestoreSystemCursors() {
     SystemParametersInfoW(SPI_SETCURSORS, 0, nullptr, 0);
 }
 
+void CursorGuard::ForceRestoreNativeSlots() {
+    ApplySlotMode(HardwareSlotMode::Native, true);
+}
+
 void CursorGuard::SetCustomHardwareCursors(
     const std::array<HCURSOR, kSlotCount>& cursors,
     const std::array<POINT, kSlotCount>& hotspots) {
@@ -986,13 +1031,14 @@ void CursorGuard::ApplySlotMode(HardwareSlotMode targetMode, bool forceReinstall
     }
 
     // Self-heal if Windows or another app externally called SPI_SETCURSORS while we armed non-native slots.
-    // Verify both shared handle identity and slot 0's non-zero sentinel hotspot every 500ms.
+    // Verify both shared handle identity and slot 0's non-zero sentinel hotspot every 120ms so shell
+    // flyouts or grouped taskbar popups that drop cached HCURSOR overrides recover immediately.
     if (!forceReinstall && targetMode != HardwareSlotMode::Native &&
         slotMode_ == targetMode && slotModified_[0]) {
         HCURSOR curArrow = LoadCursorW(nullptr, kSlots[0].idcId);
         bool resetDetected = (curArrow && curArrow != sharedHandles_[0]);
         const ULONGLONG nowMs = GetTickCount64();
-        if (!resetDetected && curArrow && (nowMs - lastSlotVerifyMs_ >= 500)) {
+        if (!resetDetected && curArrow && (nowMs - lastSlotVerifyMs_ >= 120)) {
             lastSlotVerifyMs_ = nowMs;
             ICONINFO ii{};
             if (GetIconInfo(curArrow, &ii)) {
@@ -1462,21 +1508,32 @@ bool CursorGuard::IsPointOccludedAboveOverlays(
         if (!IsStrictlyUnliftableWindow(w, w, selfOverlayBand_)) {
             // Same-band topmost popup (clicked Taskbar, TaskListThumbnailWnd, SearchHost,
             // WeChat IME, Tray Overflow, context menus): lift our overlay synchronously above it!
+            wchar_t popupCls[64]{};
+            const bool isShellPopup =
+                thumbnail ||
+                (GetClassNameW(w, popupCls, 64) > 0 &&
+                 (EqualsIgnoreCase(popupCls, L"#32768") ||
+                  EqualsIgnoreCase(popupCls, L"Xaml_WindowedPopupClass") ||
+                  EqualsIgnoreCase(popupCls, L"XamlExplorerHostIslandWindow") ||
+                  EqualsIgnoreCase(popupCls, L"TopLevelWindowForOverflowXamlIsland")));
+            const int maxLiftAttempts = isShellPopup ? 8 : 3;
+            const ULONGLONG liftCooldownMs = isShellPopup ? 35 : 90;
+
             if (w != lastLiftAttemptHwnd_) {
                 lastLiftAttemptHwnd_ = w;
                 liftAttemptsForHwnd_ = 0;
                 lastLiftAttemptMs_ = 0;
             }
-            if (liftAttemptsForHwnd_ == 0 || (nowMs - lastLiftAttemptMs_ >= 90)) {
+            if (liftAttemptsForHwnd_ == 0 || (nowMs - lastLiftAttemptMs_ >= liftCooldownMs)) {
                 ++liftAttemptsForHwnd_;
                 lastLiftAttemptMs_ = nowMs;
                 outRequestTopmost = true;
                 lastZOrderPollMs_ = 0;
-                if (liftAttemptsForHwnd_ <= 3) {
+                if (liftAttemptsForHwnd_ <= maxLiftAttempts) {
                     return false;
                 }
             }
-            if (liftAttemptsForHwnd_ <= 3 && (nowMs - lastLiftAttemptMs_ < 90)) {
+            if (liftAttemptsForHwnd_ <= maxLiftAttempts && (nowMs - lastLiftAttemptMs_ < liftCooldownMs)) {
                 return false;
             }
         } else {
@@ -1625,8 +1682,16 @@ CursorGuardState CursorGuard::Update(
     const bool standard = DetectShapeFromHandle(ci.hCursor, detected);
     const bool transparentClone = !standard && MatchTransparentSlotClone(ci.hCursor, nowMs, detected);
     const bool appShape = !standard && !transparentClone && TryAppCursor(ci.hCursor, nowMs, detected);
+    if (appShape) {
+        lastAppCursorMs_ = nowMs;
+    }
+    // Keep Magnification override only for a brief 180ms grace window after returning to a standard
+    // cursor (prevents Chromium's 1-frame arrow flash between pan icons), then release it so
+    // MagShowSystemCursor(FALSE) never lingers globally across screenshots or other apps.
+    const bool appGraceExpired =
+        grabOverride.IsHidden() && !appShape && (nowMs - lastAppCursorMs_ >= 180);
     if (ShouldAttemptGrabRestore(standard, transparentClone, appShape,
-                                 grabOverride.HasRestorePending())) {
+                                 grabOverride.HasRestorePending()) || appGraceExpired) {
         RestoreGrabCursor();
     }
     if (standard || transparentClone || appShape) {

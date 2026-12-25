@@ -209,5 +209,16 @@
   "Show fluid trail behind fast cursor movement": "Flüssige Spur bei schneller Bewegung anzeigen",
   "Melt cursor smoothly into trail during fast movement": "Zeiger bei schneller Bewegung weich in Spur verwandeln",
   "Click and press a new key combination (Esc to cancel)": "Klicken und neue Tastenkombination drücken (Esc zum Abbrechen)",
-  "Select Cursor Skin (.cur / .ani / .png)": "Zeiger-Design wählen (.cur / .ani / .png)"
+  "Select Cursor Skin (.cur / .ani / .png)": "Zeiger-Design wählen (.cur / .ani / .png)",
+  "Checking for updates...": "Suche nach Updates...",
+  "Downloading update...": "Update wird heruntergeladen...",
+  "Update and restart": "Aktualisieren und neu starten",
+  "This hotkey conflicts with the other FluidCursor shortcut. Please choose a different key combination.": "Diese Tastenkombination kollidiert mit dem anderen FluidCursor-Kürzel. Bitte wähle eine andere.",
+  "Hotkey conflict": "Tastenkürzel-Konflikt",
+  "Hotkey is already in use by another application: ": "Tastenkürzel wird bereits von einer anderen App verwendet: ",
+  "\n\nPlease choose a different key combination.": "\n\nBitte wähle eine andere Tastenkombination.",
+  "Hotkey conflict: already used by another app (click to change)": "Konflikt: bereits von einer anderen App belegt (klicken zum Ändern)",
+  ").\n\nDownload and install now (your config.json will be preserved)?\nClick No to open GitHub Releases instead.": ").\n\nJetzt herunterladen und installieren (config.json bleibt erhalten)?\nKlicke auf Nein, um stattdessen GitHub Releases zu öffnen.",
+  "Update downloaded and verified. Restart FluidCursor now to apply?": "Update heruntergeladen und geprüft. FluidCursor jetzt neu starten?",
+  "Update download or verification failed. Open GitHub Releases in your browser instead?": "Download oder Prüfung fehlgeschlagen. GitHub Releases im Browser öffnen?"
 }

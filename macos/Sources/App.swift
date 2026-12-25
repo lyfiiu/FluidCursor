@@ -246,5 +246,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         FluidCore.shared?.hider.show()
         FluidCore.shared?.tap.stop()
+        FluidCore.shared?.menu?.updater.finish()
     }
 }

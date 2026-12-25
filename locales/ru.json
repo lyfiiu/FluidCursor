@@ -209,5 +209,16 @@
   "Show fluid trail behind fast cursor movement": "Отображать плавный шлейф при быстром движении",
   "Melt cursor smoothly into trail during fast movement": "Плавно превращать курсор в шлейф при быстром движении",
   "Click and press a new key combination (Esc to cancel)": "Нажмите и введите новое сочетание клавиш (Esc — отмена)",
-  "Select Cursor Skin (.cur / .ani / .png)": "Выбор скина курсора (.cur / .ani / .png)"
+  "Select Cursor Skin (.cur / .ani / .png)": "Выбор скина курсора (.cur / .ani / .png)",
+  "Checking for updates...": "Проверка обновлений...",
+  "Downloading update...": "Загрузка обновления...",
+  "Update and restart": "Обновить и перезапустить",
+  "This hotkey conflicts with the other FluidCursor shortcut. Please choose a different key combination.": "Это сочетание конфликтует с другим сочетанием FluidCursor. Выберите другое.",
+  "Hotkey conflict": "Конфликт сочетания клавиш",
+  "Hotkey is already in use by another application: ": "Сочетание уже занято другим приложением: ",
+  "\n\nPlease choose a different key combination.": "\n\nПожалуйста, выберите другое сочетание клавиш.",
+  "Hotkey conflict: already used by another app (click to change)": "Конфликт: занято другим приложением (нажмите для смены)",
+  ").\n\nDownload and install now (your config.json will be preserved)?\nClick No to open GitHub Releases instead.": ").\n\nСкачать и установить сейчас (config.json будет сохранён)?\nНажмите «Нет», чтобы открыть GitHub Releases.",
+  "Update downloaded and verified. Restart FluidCursor now to apply?": "Обновление скачано и проверено. Перезапустить FluidCursor сейчас?",
+  "Update download or verification failed. Open GitHub Releases in your browser instead?": "Не удалось скачать или проверить обновление. Открыть GitHub Releases в браузере?"
 }

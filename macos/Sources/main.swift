@@ -18,6 +18,10 @@ if let i = arguments.firstIndex(of: "--render-flash"), i + 1 < arguments.count {
     exit(FluidPreview.runFlash(outputPath: arguments[i + 1]))
 }
 
+if let i = arguments.firstIndex(of: "--update-selftest"), i + 1 < arguments.count {
+    exit(UpdateSelfTest.run(arguments[i + 1]))
+}
+
 if arguments.contains("--selftest") {
     exit(FluidSelfTest.run())
 }

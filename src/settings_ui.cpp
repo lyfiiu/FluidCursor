@@ -772,6 +772,16 @@ void SettingsUI::SyncFromState(bool enabled, const AppConfig& cfg, bool autoStar
     RequestRepaint();
 }
 
+void SettingsUI::SetHotkeyConflicts(bool toggleConflict, bool settingsConflict) {
+    if (hotkeyConflict_[0] == toggleConflict && hotkeyConflict_[1] == settingsConflict) return;
+    hotkeyConflict_[0] = toggleConflict;
+    hotkeyConflict_[1] = settingsConflict;
+    if (IsOpen()) {
+        RebuildLayout();
+        RequestRepaint();
+    }
+}
+
 void SettingsUI::Close() {
     if (hwnd_ && IsWindow(hwnd_)) {
         DestroyWindow(hwnd_);
@@ -1035,8 +1045,14 @@ void SettingsUI::RebuildLayout() {
         add(HitKind::ToggleSwitch, TGL_AUTOSTART,   204 + 257, 358, 247, 30, fc::i18n::Tr(L"Launch FluidCursor in the background when signing in"));
         add(HitKind::ToggleSwitch, TGL_HIDE_TRAY,   204,       394, 247, 30, fc::i18n::Tr(L"Hide tray icon; run FluidCursor.exe again to open Settings"));
 
-        add(HitKind::HotkeyPill,   0,               204,       434, 247, 36, fc::i18n::Tr(L"Click and press a new key combination (Esc to cancel)"));
-        add(HitKind::HotkeyPill,   1,               204 + 257, 434, 247, 36, fc::i18n::Tr(L"Click and press a new key combination (Esc to cancel)"));
+        const wchar_t* hkTip0 = (currentCfg_.enableHotkeys && hotkeyConflict_[0])
+            ? fc::i18n::Tr(L"Hotkey conflict: already used by another app (click to change)")
+            : fc::i18n::Tr(L"Click and press a new key combination (Esc to cancel)");
+        const wchar_t* hkTip1 = (currentCfg_.enableHotkeys && hotkeyConflict_[1])
+            ? fc::i18n::Tr(L"Hotkey conflict: already used by another app (click to change)")
+            : fc::i18n::Tr(L"Click and press a new key combination (Esc to cancel)");
+        add(HitKind::HotkeyPill,   0,               204,       434, 247, 36, hkTip0);
+        add(HitKind::HotkeyPill,   1,               204 + 257, 434, 247, 36, hkTip1);
 
         // Card 4: UIAccess Action Button (right-aligned flush to x = 708)
         add(HitKind::ActionButton, ACT_UIACCESS, 590, 532, 118, 38,
@@ -1606,9 +1622,11 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
 
             case HitKind::HotkeyPill: {
                 const bool capturing = (capturingHotkeyId_ == item.id);
+                const bool conflicted = !capturing && currentCfg_.enableHotkeys && hotkeyConflict_[item.id];
+                const Gdiplus::Color warnColor(255, 232, 140, 48);
                 Gdiplus::SolidBrush bg(capturing ? pal.accentSoft : (isHover ? pal.tileHover : pal.tileBg));
-                Gdiplus::Pen bd(capturing ? pal.accentBorder : (isHover ? pal.tileBorder : pal.cardBorder),
-                                capturing ? Sf(1.5f) : 1.0f);
+                Gdiplus::Pen bd(capturing ? pal.accentBorder : (conflicted ? warnColor : (isHover ? pal.tileBorder : pal.cardBorder)),
+                                (capturing || conflicted) ? Sf(1.5f) : 1.0f);
                 FillRoundRect(g, bg, x, y, w, h, Sf(8.0f));
                 DrawRoundRect(g, bd, x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, Sf(8.0f));
 
@@ -1621,14 +1639,14 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
                 const float bx = x + w - badgeW - Sf(8.0f);
                 const float by = y + Sf(5.0f);
                 Gdiplus::SolidBrush bBg(capturing ? pal.accent : pal.cardBg);
-                Gdiplus::Pen bBd(capturing ? pal.accent : pal.tileBorder, 1.0f);
+                Gdiplus::Pen bBd(capturing ? pal.accent : (conflicted ? warnColor : pal.tileBorder), 1.0f);
                 FillRoundRect(g, bBg, bx, by, badgeW, badgeH, Sf(6.0f));
                 DrawRoundRect(g, bBd, bx + 0.5f, by + 0.5f, badgeW - 1.0f, badgeH - 1.0f, Sf(6.0f));
 
                 std::wstring keyTxt = capturing
                     ? std::wstring(fc::i18n::Tr(L"Press keys..."))
-                    : Utf8ToWide(item.id == 0 ? currentCfg_.toggleHotkey : currentCfg_.settingsHotkey);
-                Gdiplus::SolidBrush kBr(capturing ? Gdiplus::Color(255, 12, 18, 28) : pal.accent);
+                    : ((conflicted ? L"! " : L"") + Utf8ToWide(item.id == 0 ? currentCfg_.toggleHotkey : currentCfg_.settingsHotkey));
+                Gdiplus::SolidBrush kBr(capturing ? Gdiplus::Color(255, 12, 18, 28) : (conflicted ? warnColor : pal.accent));
                 drawText(keyTxt.c_str(), -1, capturing ? &fMicro : &fMono,
                     Gdiplus::RectF(bx + Sf(4.0f), by, badgeW - Sf(8.0f), badgeH), &sfCenter, &kBr);
                 break;
@@ -1819,11 +1837,41 @@ bool SettingsUI::HandleHotkeyCaptureKey(WPARAM vk) {
         return false;
     }
 
-    if (capturingHotkeyId_ == 0) {
+    // Check internal duplicate against the other FluidCursor shortcut
+    const std::string& otherSpec = (capturingHotkeyId_ == 0) ? currentCfg_.settingsHotkey : currentCfg_.toggleHotkey;
+    UINT otherMods = 0, otherVk = 0;
+    if (ConfigManager::ParseHotkeySpec(otherSpec, otherMods, otherVk) &&
+        otherMods == testMods && otherVk == testVk) {
+        capturingHotkeyId_ = -1;
+        RequestRepaint();
+        MessageBoxW(
+            hwnd_,
+            fc::i18n::Tr(L"This hotkey conflicts with the other FluidCursor shortcut. Please choose a different key combination."),
+            fc::i18n::Tr(L"Hotkey conflict"),
+            MB_OK | MB_ICONWARNING);
+        return false;
+    }
+
+    // Test OS-level RegisterHotKey before accepting so conflicts with other apps never fail silently
+    const int targetSlot = capturingHotkeyId_;
+    if (currentCfg_.enableHotkeys && callbacks_.onTryRegisterHotkey) {
+        if (!callbacks_.onTryRegisterHotkey(targetSlot == 1, spec)) {
+            capturingHotkeyId_ = -1;
+            RequestRepaint();
+            std::wstring msg = std::wstring(fc::i18n::Tr(L"Hotkey is already in use by another application: ")) +
+                               Utf8ToWide(spec) +
+                               fc::i18n::Tr(L"\n\nPlease choose a different key combination.");
+            MessageBoxW(hwnd_, msg.c_str(), fc::i18n::Tr(L"Hotkey conflict"), MB_OK | MB_ICONWARNING);
+            return false;
+        }
+    }
+
+    if (targetSlot == 0) {
         currentCfg_.toggleHotkey = spec;
     } else {
         currentCfg_.settingsHotkey = spec;
     }
+    hotkeyConflict_[targetSlot] = false;
     capturingHotkeyId_ = -1;
     NotifyConfigChanged(true, false);
     return true;

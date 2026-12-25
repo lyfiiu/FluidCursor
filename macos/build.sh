@@ -9,6 +9,10 @@ APP="$BUILD_DIR/$APP_NAME.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
+cp config.json "$APP/Contents/Resources/config.json"
+if [ -f config-migrations.json ]; then
+  cp config-migrations.json "$APP/Contents/Resources/config-migrations.json"
+fi
 cp Resources/FluidCursor.icns "$APP/Contents/Resources/FluidCursor.icns"
 
 ARCH="${ARCH:-$(uname -m)}"

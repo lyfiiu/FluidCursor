@@ -101,12 +101,15 @@ $delayLoadDlls = @(
     "comctl32.dll",
     "comdlg32.dll",
     "winhttp.dll",
+    "bcrypt.dll",
+    "version.dll",
     "magnification.dll",
     "dwmapi.dll",
     "winmm.dll",
     "api-ms-win-shcore-scaling-l1-1-1.dll",
     "shell32.dll",
-    "ole32.dll"
+    "ole32.dll",
+    "oleaut32.dll"
 )
 $delayLoadFlags = ($delayLoadDlls | ForEach-Object { "/DELAYLOAD:$_" }) -join " "
 $linkFlags = if ($DebugBuild) {
@@ -120,6 +123,7 @@ $libs = @(
     "gdi32.lib",
     "shell32.lib",
     "ole32.lib",
+    "oleaut32.lib",
     "advapi32.lib",
     "dwmapi.lib",
     "winmm.lib",
@@ -129,6 +133,8 @@ $libs = @(
     "comdlg32.lib",
     "magnification.lib",
     "winhttp.lib",
+    "bcrypt.lib",
+    "version.lib",
     "gdiplus.lib",
     "delayimp.lib"
 ) -join " "

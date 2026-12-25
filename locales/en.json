@@ -204,10 +204,21 @@
   "Press keys...": "Press keys...",
   "Keep genuine Windows system cursor and draw fluid trails only": "Keep genuine Windows system cursor and draw fluid trails only",
   "Import custom .cur / .ani / .png cursor skin (click again to change)": "Import custom .cur / .ani / .png cursor skin (click again to change)",
-  "True Windows hardware XOR background-inverting cursor": "True Windows hardware XOR background-inverting cursor",
+  "True Windows hardware XOR background-inverting cursor": "Subpixel anti-aliased real-time background-inverting cursor",
   "Subtle sinusoidal breathing glow while resting": "Subtle sinusoidal breathing glow while resting",
   "Show fluid trail behind fast cursor movement": "Show fluid trail behind fast cursor movement",
   "Melt cursor smoothly into trail during fast movement": "Melt cursor smoothly into trail during fast movement",
   "Click and press a new key combination (Esc to cancel)": "Click and press a new key combination (Esc to cancel)",
-  "Select Cursor Skin (.cur / .ani / .png)": "Select Cursor Skin (.cur / .ani / .png)"
+  "Select Cursor Skin (.cur / .ani / .png)": "Select Cursor Skin (.cur / .ani / .png)",
+  "Checking for updates...": "Checking for updates...",
+  "Downloading update...": "Downloading update...",
+  "Update and restart": "Update and restart",
+  "This hotkey conflicts with the other FluidCursor shortcut. Please choose a different key combination.": "This hotkey conflicts with the other FluidCursor shortcut. Please choose a different key combination.",
+  "Hotkey conflict": "Hotkey conflict",
+  "Hotkey is already in use by another application: ": "Hotkey is already in use by another application: ",
+  "\n\nPlease choose a different key combination.": "\n\nPlease choose a different key combination.",
+  "Hotkey conflict: already used by another app (click to change)": "Hotkey conflict: already used by another app (click to change)",
+  ").\n\nDownload and install now (your config.json will be preserved)?\nClick No to open GitHub Releases instead.": ").\n\nDownload and install now (your config.json will be preserved)?\nClick No to open GitHub Releases instead.",
+  "Update downloaded and verified. Restart FluidCursor now to apply?": "Update downloaded and verified. Restart FluidCursor now to apply?",
+  "Update download or verification failed. Open GitHub Releases in your browser instead?": "Update download or verification failed. Open GitHub Releases in your browser instead?"
 }

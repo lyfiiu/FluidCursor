@@ -515,18 +515,14 @@ float SdArrowShape(Vec2 rel, float L, float rHead, float ca, float sa, float mor
 }
 
 float SdHandShape(Vec2 rel, float L) noexcept {
-    constexpr float ca = 0.99452f;
-    constexpr float sa = -0.10453f;
-    Vec2 p{ rel.x * ca - rel.y * sa, rel.x * sa + rel.y * ca };
-
-    float dIndex  = SdSegment(p, Vec2{ 0.0f,     0.105f * L }, Vec2{ 0.0f,     0.58f * L }) - 0.100f * L;
-    float dMiddle = SdSegment(p, Vec2{ 0.195f * L, 0.35f * L }, Vec2{ 0.195f * L, 0.62f * L }) - 0.095f * L;
-    float dRing   = SdSegment(p, Vec2{ 0.380f * L, 0.40f * L }, Vec2{ 0.380f * L, 0.65f * L }) - 0.090f * L;
-    float dPinky  = SdSegment(p, Vec2{ 0.545f * L, 0.48f * L }, Vec2{ 0.545f * L, 0.70f * L }) - 0.082f * L;
+    float dIndex  = SdSegment(rel, Vec2{ 0.0f,     0.105f * L }, Vec2{ 0.0f,     0.58f * L }) - 0.100f * L;
+    float dMiddle = SdSegment(rel, Vec2{ 0.195f * L, 0.35f * L }, Vec2{ 0.195f * L, 0.62f * L }) - 0.095f * L;
+    float dRing   = SdSegment(rel, Vec2{ 0.380f * L, 0.40f * L }, Vec2{ 0.380f * L, 0.65f * L }) - 0.090f * L;
+    float dPinky  = SdSegment(rel, Vec2{ 0.545f * L, 0.48f * L }, Vec2{ 0.545f * L, 0.70f * L }) - 0.082f * L;
 
     float dFingers = std::min(std::min(dIndex, dMiddle), std::min(dRing, dPinky));
-    float dPalm = SdRoundedBox(p - Vec2{ 0.245f * L, 0.74f * L }, Vec2{ 0.355f * L, 0.215f * L }, 0.165f * L);
-    float dThumb = SdSegment(p, Vec2{ -0.02f * L, 0.78f * L }, Vec2{ -0.23f * L, 0.54f * L }) - 0.095f * L;
+    float dPalm = SdRoundedBox(rel - Vec2{ 0.245f * L, 0.72f * L }, Vec2{ 0.355f * L, 0.235f * L }, 0.225f * L);
+    float dThumb = SdSegment(rel, Vec2{ -0.02f * L, 0.76f * L }, Vec2{ -0.23f * L, 0.54f * L }) - 0.095f * L;
 
     float dBody = SMin(dFingers, dPalm, 0.055f * L);
     return SMin(dBody, dThumb, 0.065f * L);
@@ -1096,7 +1092,8 @@ void SdfRasterizer::RenderToBuffer(
     const MotionSnapshot& snap,
     const AppConfig& cfg,
     bool showArrow,
-    GpuTiles* gpu) {
+    GpuTiles* gpu,
+    const BackdropSnapshot* backdrop) {
 
     lastGpuTiles_ = lastCpuTiles_ = 0;
 
@@ -1125,19 +1122,24 @@ void SdfRasterizer::RenderToBuffer(
     }
 
     const ThemeColors& theme = ResolveThemeCached(cfg);
-    const float breath = cfg.breathingEffect ? (0.5f + 0.5f * std::sin(snap.timeSec * 2.4f)) : 0.0f;
+    const bool useBackdropInvert = cfg.realInvertCursor && showArrow && backdrop && backdrop->Valid();
+    const float breathWave = cfg.breathingEffect
+        ? (0.5f + 0.5f * std::sin(snap.timeSec * 2.4f))
+        : 0.0f;
     const Vec3 arrowFillRGB{ theme.arrowFill.r, theme.arrowFill.g, theme.arrowFill.b };
-    const float arrowFillA = theme.arrowFill.a;
+    const float arrowFillA = useBackdropInvert ? Lerp(theme.arrowFill.a, 1.0f, 0.72f) : theme.arrowFill.a;
     const Vec3 arrowRimRGB{ theme.arrowRim.r, theme.arrowRim.g, theme.arrowRim.b };
-    const float arrowRimA = std::clamp(theme.arrowRim.a + (cfg.breathingEffect ? 0.14f * breath : 0.0f), 0.0f, 1.0f);
+    const float arrowRimA = std::clamp(theme.arrowRim.a + 0.16f * breathWave, 0.0f, 1.0f);
     const Vec3 arrowShadowRGB{ theme.arrowShadow.r, theme.arrowShadow.g, theme.arrowShadow.b };
-    const float arrowShadowA = std::clamp(theme.arrowShadow.a + (cfg.breathingEffect ? 0.12f * breath : 0.0f), 0.0f, 1.0f);
+    const float arrowShadowA = std::clamp(theme.arrowShadow.a + 0.12f * breathWave, 0.0f, 1.0f);
     const Vec3 trailCoreRGB{ theme.trailCore.r, theme.trailCore.g, theme.trailCore.b };
     const Vec3 trailEdgeRGB{ theme.trailEdge.r, theme.trailEdge.g, theme.trailEdge.b };
     const float trailEdgeA = theme.trailEdge.a;
 
     const float originX = target.originX;
     const float originY = target.originY;
+    const int originXi = static_cast<int>(std::lround(originX));
+    const int originYi = static_cast<int>(std::lround(originY));
     const Vec2 head{ snap.headX - originX, snap.headY - originY };
     const float morph = Saturate(snap.morph);
     const float angle = snap.arrowAngle;
@@ -1161,7 +1163,7 @@ void SdfRasterizer::RenderToBuffer(
 
     const float peakOpacity = std::clamp(cfg.trailOpacity * theme.trailAlphaScale, 0.04f, 0.98f);
     const float trailPeakOpacity = Lerp(peakOpacity, 1.0f, 0.82f * heat);
-    const float glowBoost = theme.glowBoost + (cfg.breathingEffect ? 0.44f * breath : 0.0f);
+    const float glowBoost = theme.glowBoost + 0.65f * breathWave;
 
     const int trailCount = static_cast<int>(std::min(snap.trail.size(), MotionEngine::kMaxShaderTrailPoints));
     const int prevShape = snap.prevShape;
@@ -1182,10 +1184,12 @@ void SdfRasterizer::RenderToBuffer(
         (currShape == kShapeIBeam || currShape == kShapeVertText) ? 1.0f : 0.0f,
         shapeBlend);
 
-    const float maxCursorR = cursorSize * 1.55f + 10.0f * dpi;
+    const float breathMargin = (breathWave > 0.001f) ? (12.0f * dpi) : 0.0f;
+    const float maxCursorR = cursorSize * 1.55f + 10.0f * dpi + breathMargin;
     const float maxCursorRSq = maxCursorR * maxCursorR;
     const float cursorPresenceBase = 1.0f - SmoothStep(0.08f, 0.85f + 0.14f * textFactor, morph);
     const float rimPresenceBase    = 1.0f - SmoothStep(0.04f, 0.62f + 0.32f * textFactor, morph);
+    const bool evalCursorField = showArrow || (breathWave > 0.005f);
     const Vec2 shadowOff{ 0.0f, 1.35f * dpi };
 
     const float aaTrail = std::max(0.85f, 0.95f * dpi);
@@ -1262,8 +1266,8 @@ void SdfRasterizer::RenderToBuffer(
         }
     };
 
-    // 1. Mark cursor AABB into tiles (using clickScale/shakeScale-inclusive cursorSize)
-    if (showArrow) {
+    // 1. Mark cursor AABB into tiles (covers full cursor, invert AA rim, or resting breathing halo)
+    if (evalCursorField) {
         markRectFlag(
             head.x - maxCursorR, head.y - maxCursorR,
             head.x + maxCursorR, head.y + maxCursorR,
@@ -1388,10 +1392,13 @@ void SdfRasterizer::RenderToBuffer(
 
     // Live overlays are cleared and fully owned. Do not overwrite unshaded
     // pixels in a composite target (e.g. a clipped verification sheet).
+    // When per-pixel backdrop inversion is visible on the resting/slow cursor, keep
+    // shading on CPU (~0.2ms for ~16 tiles); once morphed into a full trail, GPU still runs.
+    const bool allowGpuThisFrame = !(useBackdropInvert && cursorPresenceBase > 0.005f);
     constexpr size_t kHybridMinTiles = 48;
     size_t cpuPrefix = 0;
     std::span<const TileWork> submitted;
-    if (gpu && cfg.gpuAcceleration && target.clearBeforeDraw && rw == target.width && rh == target.height &&
+    if (allowGpuThisFrame && gpu && cfg.gpuAcceleration && target.clearBeforeDraw && rw == target.width && rh == target.height &&
         (!cfg.cpuRendering || tileTotal >= kHybridMinTiles)) {
         work_.clear();
         for (int ty = 0; ty < tilesY; ++ty) {
@@ -1426,7 +1433,7 @@ void SdfRasterizer::RenderToBuffer(
             frame.core = theme.trailCore;
             frame.edge = theme.trailEdge;
             frame.slash = {slashX, slashY, slashZ, 0};
-            frame.animation.x = growMode ? 0.f : 1.f;
+            frame.animation = { growMode ? 0.f : 1.f, breathWave, 0.f, 0.f };
             for (int i = 0; i < trailCount; ++i) {
                 const auto& n = snap.trail[i];
                 frame.nodes[i] = {n.x - originX, n.y - originY, n.radius, n.alpha};
@@ -1447,8 +1454,9 @@ void SdfRasterizer::RenderToBuffer(
     const float haloAlphaScale = trailEdgeA * haloBoost + 0.32f * heat;
     const float shadowBlur = 3.1f * dpi;
     const float invShadowHalf = 1.0f / std::max(shadowBlur * 0.55f, 1.0f);
-    const float auraR = 5.5f * dpi;
+    const float auraR = (5.5f + 9.5f * breathWave) * dpi;
     const float invAuraHalf = 1.0f / std::max(auraR * 0.45f, 1.0f);
+    const Vec3 auraColorRGB = Lerp(trailEdgeRGB, trailCoreRGB, 0.48f * breathWave);
     const float sminJoinK = std::sin(morph * kPi) * rHead * 0.38f;
     const float invDpiSafe = 0.14f / std::max(dpi, 0.5f);
     const float invCursorGrad = 1.0f / std::max(cursorSize * 1.1f, 1.0f);
@@ -1506,7 +1514,7 @@ void SdfRasterizer::RenderToBuffer(
                             prevShape, currShape, shapeBlend, curveSpin, cursorStyle, timeSec, growMode, precompDart);
                         // 1-Lipschitz SDF triangle inequality: |d(p - shadowOff) - d(p)| <= |shadowOff| = 1.35*dpi.
                         // Skip the second full SDF evaluation whenever pixel is guaranteed outside shadow blur!
-                        if (cursorPresence > 0.005f && dCursor < shadowEvalCutoff) {
+                        if (showArrow && cursorPresence > 0.005f && dCursor < shadowEvalCutoff) {
                             dShadow = EvalUnifiedCursorSDF(
                                 rel - shadowOff, cursorSize, rHead, ca, sa, morph,
                                 prevShape, currShape, shapeBlend, curveSpin, cursorStyle, timeSec, growMode, precompDart);
@@ -1615,13 +1623,13 @@ void SdfRasterizer::RenderToBuffer(
 
                     // Unified single-pass composition
                     float dFused = dCursor;
-                    if (nearHead && trailStyle != 2 && trailNearAlpha > 0.0f) {
+                    if (showArrow && nearHead && trailStyle != 2 && trailNearAlpha > 0.0f) {
                         const float joined = SMin(dCursor, dTrailNear, sminJoinK);
                         const float joinWeight = SmoothStep(0.0f, 0.65f, trailNearAlpha) * (1.0f - textFactor) * cursorPresence;
                         dFused = Lerp(dCursor, joined, joinWeight);
                     }
 
-                    const float cursorCov = nearHead
+                    const float cursorCov = (showArrow && nearHead)
                         ? (1.0f - SmoothStep(-aaCursor * 0.45f, aaCursor * 0.85f, dFused))
                         : 0.0f;
                     const float cursorBodyA = cursorCov * Lerp(trailPeakOpacity, arrowFillA, cursorPresence);
@@ -1657,13 +1665,17 @@ void SdfRasterizer::RenderToBuffer(
                         outA = trailHaloA;
                     }
 
-                    // Layer B: Soft drop shadow + micro-aura under resting cursor
+                    // Layer B: Soft drop shadow + breathing / micro-aura under resting cursor
                     if (nearHead && cursorPresence > 0.005f) {
-                        if (dShadow < shadowBlur * 1.5f) {
+                        const float outsideMask = showArrow
+                            ? 1.0f
+                            : SmoothStep(-0.20f * dpi, 0.65f * dpi, dCursor);
+                        if (showArrow && dShadow < shadowBlur * 1.5f) {
                             const float shPos = dShadow + 0.35f * dpi;
                             const float shExp = (shPos <= 0.0f) ? 1.0f : std::exp(-shPos * invShadowHalf);
                             const float shadowCov = shExp * (1.0f - SmoothStep(-0.5f * dpi, shadowBlur * 1.5f, dShadow));
-                            const float sA = shadowCov * arrowShadowA * cursorPresence;
+                            const float shadowMult = useBackdropInvert ? 0.42f : 1.0f;
+                            const float sA = shadowCov * arrowShadowA * cursorPresence * shadowMult;
                             if (sA > 0.0005f) {
                                 const float invS = 1.0f - sA;
                                 outRGB = arrowShadowRGB * sA + outRGB * invS;
@@ -1672,31 +1684,86 @@ void SdfRasterizer::RenderToBuffer(
                         }
 
                         const float auraFade = cursorPresence * (0.22f + glowBoost * 0.85f);
-                        if (auraFade > 0.01f && dFused < auraR) {
+                        const float breathAuraBase = breathWave * 0.50f * cursorPresence;
+                        if ((showArrow || breathWave > 0.005f) && (auraFade > 0.01f || breathAuraBase > 0.005f) && dFused < auraR) {
                             const float aExp = (dFused <= 0.0f) ? 1.0f : std::exp(-dFused * invAuraHalf);
                             const float auraCov = aExp * (1.0f - SmoothStep(0.0f, auraR, dFused));
-                            const float aA = auraCov * trailEdgeA * auraFade * 0.42f;
+                            const float baseAuraA = (showArrow && !useBackdropInvert) ? (trailEdgeA * auraFade * 0.42f) : 0.0f;
+                            const float aA = Saturate(auraCov * (baseAuraA + breathAuraBase) * outsideMask);
                             if (aA > 0.0005f) {
                                 const float invAu = 1.0f - aA;
-                                outRGB = trailEdgeRGB * aA + outRGB * invAu;
+                                outRGB = auraColorRGB * aA + outRGB * invAu;
                                 outA = aA + outA * invAu;
                             }
                         }
                     }
 
+                    // Per-pixel desktop background sample for subpixel anti-aliased real-time inversion
+                    bool hasSampledInv = false;
+                    Vec3 sampledInvRGB{ 1.0f, 1.0f, 1.0f };
+                    float sampledInvLuma = 1.0f;
+                    float sampledGrayProx = 0.0f;
+                    auto ensureBackdropInv = [&]() {
+                        if (hasSampledInv) return;
+                        hasSampledInv = true;
+                        float bgR = 0.0f, bgG = 0.0f, bgB = 0.0f;
+                        backdrop->SampleRGB(originXi + x, originYi + y, bgR, bgG, bgB);
+                        sampledInvRGB = Vec3{ 1.0f - bgR, 1.0f - bgG, 1.0f - bgB };
+                        const float bgLuma = 0.2126f * bgR + 0.7152f * bgG + 0.0722f * bgB;
+                        const float bgMax = std::max(bgR, std::max(bgG, bgB));
+                        const float bgMin = std::min(bgR, std::min(bgG, bgB));
+                        const float bgChroma = bgMax - bgMin;
+                        sampledGrayProx =
+                            (1.0f - SmoothStep(0.05f, 0.22f, std::abs(bgLuma - 0.5f))) *
+                            (1.0f - SmoothStep(0.08f, 0.28f, bgChroma));
+                        if (sampledGrayProx > 0.001f) {
+                            const float targetLuma = (bgLuma < 0.5f) ? 0.96f : 0.06f;
+                            sampledInvRGB = Lerp(sampledInvRGB, Vec3{ targetLuma, targetLuma, targetLuma }, sampledGrayProx * 0.82f);
+                        }
+                        sampledInvLuma = 0.2126f * sampledInvRGB.x + 0.7152f * sampledInvRGB.y + 0.0722f * sampledInvRGB.z;
+                    };
+
                     // Layer C: Unified body
                     if (bodyA > 0.0005f) {
-                        const float gradT = Saturate((rel.y + cursorSize * 0.35f) * invCursorGrad);
-                        Vec3 restGradRGB = Saturate(Lerp(arrowFillRGB * 1.04f, arrowFillRGB * 0.91f, gradT));
-                        if (cursorStyle == 4 && arrowFactor > 0.05f && cursorPresence > 0.02f) {
-                            const float sidePos = rel.x * (-sa) + rel.y * ca;
-                            const float wingSide = SmoothStep(-0.75f * dpi, 0.75f * dpi, sidePos);
-                            const float foldShade = Lerp(0.81f, 1.03f, wingSide);
-                            restGradRGB = Saturate(Lerp(restGradRGB, restGradRGB * foldShade, arrowFactor * cursorPresence));
+                        Vec3 restGradRGB{};
+                        if (useBackdropInvert && nearHead && cursorPresence > 0.005f) {
+                            ensureBackdropInv();
+                            restGradRGB = sampledInvRGB;
+                            if (cursorStyle == 4 && arrowFactor > 0.05f && cursorPresence > 0.02f) {
+                                const float sidePos = rel.x * (-sa) + rel.y * ca;
+                                const float wingSide = SmoothStep(-0.75f * dpi, 0.75f * dpi, sidePos);
+                                const float foldDelta = (sampledInvLuma > 0.5f)
+                                    ? Lerp(-0.14f, 0.02f, wingSide)
+                                    : Lerp(0.14f, 0.0f, wingSide);
+                                const float w = arrowFactor * cursorPresence;
+                                restGradRGB = Saturate(Vec3{
+                                    restGradRGB.x + foldDelta * w,
+                                    restGradRGB.y + foldDelta * w,
+                                    restGradRGB.z + foldDelta * w
+                                });
+                            }
+                            if (cursorStyle == 5 && arrowFactor > 0.05f && cursorPresence > 0.02f) {
+                                const float coreHot = SmoothStep(-0.5f * dpi, -2.6f * dpi, dCursor);
+                                const float targetC = (sampledInvLuma > 0.5f) ? 1.0f : 0.28f;
+                                restGradRGB = Saturate(Lerp(restGradRGB, Vec3{ targetC, targetC, targetC }, 0.42f * coreHot * arrowFactor * cursorPresence));
+                            }
+                        } else {
+                            const float gradT = Saturate((rel.y + cursorSize * 0.35f) * invCursorGrad);
+                            restGradRGB = Saturate(Lerp(arrowFillRGB * 1.04f, arrowFillRGB * 0.91f, gradT));
+                            if (cursorStyle == 4 && arrowFactor > 0.05f && cursorPresence > 0.02f) {
+                                const float sidePos = rel.x * (-sa) + rel.y * ca;
+                                const float wingSide = SmoothStep(-0.75f * dpi, 0.75f * dpi, sidePos);
+                                const float foldShade = Lerp(0.81f, 1.03f, wingSide);
+                                restGradRGB = Saturate(Lerp(restGradRGB, restGradRGB * foldShade, arrowFactor * cursorPresence));
+                            }
+                            if (cursorStyle == 5 && arrowFactor > 0.05f && cursorPresence > 0.02f) {
+                                const float coreHot = SmoothStep(-0.5f * dpi, -2.6f * dpi, dCursor);
+                                restGradRGB = Saturate(Lerp(restGradRGB, Lerp(restGradRGB, Vec3{ 1.0f, 1.0f, 1.0f }, 0.58f), coreHot * arrowFactor * cursorPresence));
+                            }
                         }
-                        if (cursorStyle == 5 && arrowFactor > 0.05f && cursorPresence > 0.02f) {
-                            const float coreHot = SmoothStep(-0.5f * dpi, -2.6f * dpi, dCursor);
-                            restGradRGB = Saturate(Lerp(restGradRGB, Lerp(restGradRGB, Vec3{ 1.0f, 1.0f, 1.0f }, 0.58f), coreHot * arrowFactor * cursorPresence));
+                        if (breathWave > 0.005f && cursorPresence > 0.02f) {
+                            const Vec3 breathTint = Lerp(trailCoreRGB, Vec3{ 1.0f, 1.0f, 1.0f }, 0.42f);
+                            restGradRGB = Saturate(Lerp(restGradRGB, breathTint, 0.22f * breathWave * cursorPresence));
                         }
                         const float colorMix = Saturate(cursorCov * cursorPresence);
                         const Vec3 bodyRGB = Lerp(dynamicTrailCore, restGradRGB, colorMix);
@@ -1730,22 +1797,48 @@ void SdfRasterizer::RenderToBuffer(
                         }
                     }
 
-                    // Layer D: Contrast rim (+ origami center fold crease for PaperPlane)
-                    if (nearHead && rimPresence > 0.005f) {
+                    // Layer D: Subpixel anti-aliased contrast rim (+ origami center fold crease for PaperPlane)
+                    if (showArrow && nearHead && rimPresence > 0.005f) {
                         if (cursorStyle == 4 && arrowFactor > 0.05f && dCursor < -0.15f * dpi) {
                             const Vec2 pLoc{ rel.x * ca + rel.y * sa, rel.x * (-sa) + rel.y * ca };
                             const float dCrease = SdSegment(pLoc, Vec2{ -cursorSize * 0.04f, 0.0f }, Vec2{ -cursorSize * 0.94f, 0.0f });
                             const float creaseW = std::max(0.45f * dpi, cursorSize * 0.022f);
                             const float creaseMask = (1.0f - SmoothStep(creaseW * 0.45f, creaseW + aaCursor * 0.75f, dCrease)) *
                                                      SmoothStep(0.0f, -aaCursor * 0.9f, dCursor);
-                            const float creaseA = creaseMask * arrowRimA * 0.54f * rimPresence * arrowFactor;
-                            if (creaseA > 0.0005f) {
-                                const float invCr = 1.0f - creaseA;
-                                outRGB = arrowRimRGB * creaseA + outRGB * invCr;
-                                outA = creaseA + outA * invCr;
+                            if (creaseMask > 0.001f) {
+                                Vec3 creaseCol = arrowRimRGB;
+                                float creaseStrength = arrowRimA * 0.54f;
+                                if (useBackdropInvert) {
+                                    ensureBackdropInv();
+                                    creaseCol = (sampledInvLuma > 0.5f) ? Vec3{ 0.08f, 0.10f, 0.14f } : Vec3{ 0.90f, 0.92f, 0.96f };
+                                    creaseStrength = 0.48f;
+                                }
+                                const float creaseA = creaseMask * creaseStrength * rimPresence * arrowFactor;
+                                if (creaseA > 0.0005f) {
+                                    const float invCr = 1.0f - creaseA;
+                                    outRGB = creaseCol * creaseA + outRGB * invCr;
+                                    outA = creaseA + outA * invCr;
+                                }
                             }
                         }
-                        if (dCursor > -rimWidth - aaCursor && dCursor < aaCursor * 0.72f + outerExtend) {
+                        if (useBackdropInvert) {
+                            const float invRimInner = -0.35f * dpi;
+                            const float invRimOuter = (0.72f + 0.35f * slenderFactor) * dpi;
+                            if (dCursor > invRimInner - aaCursor && dCursor < invRimOuter + aaCursor) {
+                                ensureBackdropInv();
+                                const float rimMask = SmoothStep(invRimInner - aaCursor, invRimInner * 0.15f, dCursor) *
+                                                      (1.0f - SmoothStep(invRimOuter * 0.25f, invRimOuter + aaCursor, dCursor));
+                                const Vec3 invRimRGB = (sampledInvLuma > 0.5f)
+                                    ? Vec3{ 0.06f, 0.07f, 0.10f }
+                                    : Vec3{ 0.95f, 0.96f, 0.98f };
+                                const float rimA = rimMask * Lerp(0.42f, 0.90f, sampledGrayProx) * rimPresence;
+                                if (rimA > 0.0005f) {
+                                    const float invR = 1.0f - rimA;
+                                    outRGB = invRimRGB * rimA + outRGB * invR;
+                                    outA = rimA + outA * invR;
+                                }
+                            }
+                        } else if (dCursor > -rimWidth - aaCursor && dCursor < aaCursor * 0.72f + outerExtend) {
                             const float rimMask = SmoothStep(-rimWidth - aaCursor, -rimWidth * 0.25f, dCursor) *
                                                   (1.0f - SmoothStep(-aaCursor * 0.25f, aaCursor * 0.72f + outerExtend, dCursor));
                             const float rimA = rimMask * arrowRimA * rimPresence;

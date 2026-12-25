@@ -20,8 +20,9 @@ float AngleDiff(float a, float b) {
 
 bool TestDefaultAndConfigPersistence() {
     fc::AppConfig def{};
-    if (def.morphAnimation != fc::MorphAnimStyle::Grow) {
-        std::printf("FAIL: default morphAnimation is not Grow\n");
+    if (def.morphAnimation != fc::MorphAnimStyle::Spin || !def.realInvertCursor ||
+        def.trailStyle != fc::TrailStyle::Minimal || def.preset != fc::ThemePreset::Invert) {
+        std::printf("FAIL: default AppConfig does not match v2.2 Invert/Spin/Minimal defaults\n");
         return false;
     }
 

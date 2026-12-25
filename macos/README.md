@@ -58,6 +58,12 @@
 
 ![flash](docs/flash.png)
 
+## 手动检查更新与配置保留
+
+将应用放入可写的目录（例如 `~/Applications`）。本程序不会在后台自动联网检查更新；仅在你手动点击菜单栏中的 **「检查更新」** 时才访问 GitHub Releases API。
+
+菜单栏同一项按进度显示「检查更新」「正在检查更新…」「正在下载更新…」「更新并重启」。下载并通过 SHA-256、应用标识、版本与 `codesign` 完整性校验后，点击「更新并重启」会原子替换应用并重新打开，同时保留并迁移 `~/Library/Application Support/FluidCursor/config.json` 中的用户配置（旧版应用会保留在同级隐藏目录 `.FluidCursor-update-*` 内，确认新版正常后可清理）。
+
 ## 配置参数
 
 运行时读取 `~/Library/Application Support/FluidCursor/config.json`（首次启动时按下列出厂默认值自动生成）；仓库里的 [`config.json`](config.json) 是同一份默认配置的示例。改完保存即热加载。
