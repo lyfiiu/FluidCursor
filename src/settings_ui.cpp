@@ -27,9 +27,9 @@ namespace {
 constexpr wchar_t kSettingsClassName[] = L"FluidCursorSettingsWindowClass";
 constexpr int kClientWDip = 740;
 constexpr int kClientHDip = 620;
-// Keep the narrow rail wide enough for its right-facing language control.
-// The original 172-DIP rail left only 13 DIP between the button and divider.
-constexpr int kRailWDip   = 212;
+// The right-facing language strip is a transient overlay in the content area;
+// it must not widen the persistent navigation rail or move its divider.
+constexpr int kRailWDip   = 172;
 constexpr RECT kLanguageAnchorDip{ 12, 383, 160, 423 };
 constexpr int kLanguagePopupPadDip = 4;
 constexpr int kLanguagePopupHeaderDip = 0;
