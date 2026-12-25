@@ -1234,10 +1234,7 @@ bool CursorGuard::IsFullscreenAppActive(HWND fg) const {
 
     wchar_t cls[64]{};
     GetClassNameW(fg, cls, 64);
-    if (wcscmp(cls, L"Progman") == 0 ||
-        wcscmp(cls, L"WorkerW") == 0 ||
-        wcscmp(cls, L"Shell_TrayWnd") == 0 ||
-        wcscmp(cls, L"Shell_SecondaryTrayWnd") == 0) {
+    if (IsShellUiWindowClass(cls)) {
         return false;
     }
 
