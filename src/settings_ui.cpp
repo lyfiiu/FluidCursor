@@ -29,13 +29,14 @@ constexpr int kClientWDip = 740;
 constexpr int kClientHDip = 620;
 constexpr int kRailWDip   = 172;
 constexpr RECT kLanguageAnchorDip{ 12, 383, 160, 423 };
-constexpr int kLanguagePopupPadDip = 8;
-constexpr int kLanguagePopupHeaderDip = 30;
-constexpr int kLanguagePopupHeaderGapDip = 4;
-constexpr int kLanguagePopupRowDip = 34;
+constexpr int kLanguagePopupPadDip = 4;
+constexpr int kLanguagePopupHeaderDip = 0;
+constexpr int kLanguagePopupHeaderGapDip = 0;
+constexpr int kLanguagePopupRowDip = 30;
 constexpr int kLanguagePopupGapDip = 2;
 constexpr int kLanguagePopupSepHDip = 1;
 constexpr int kLanguagePopupMaxRows = 11;
+constexpr int kLanguagePopupWidthDip = 108;
 
 struct LanguagePopupMetrics {
     int pad;
@@ -1712,22 +1713,19 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
             FillRoundRect(g, bg, x, y, w, h, Sf(8.0f));
             Gdiplus::Pen bd(languagePopupOpen_ ? pal.accentBorder : pal.tileBorder, 1.0f);
             DrawRoundRect(g, bd, x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, Sf(8.0f));
-            std::wstring id = std::wstring(currentCfg_.language.begin(), currentCfg_.language.end());
-            const std::wstring label = std::wstring(fc::i18n::Tr(L"Language")) + L": " +
-                (id == L"auto" ? fc::i18n::Tr(L"System language") : fc::i18n::LanguageName(id));
+            const wchar_t* label = fc::i18n::Tr(L"Language");
             Gdiplus::SolidBrush tBr(languagePopupOpen_ || isHover ? pal.textPrimary : pal.textSecondary);
-            drawText(label.c_str(), -1, &fBody, Gdiplus::RectF(x + Sf(12.0f), y, w - Sf(38.0f), h), &sfLeft, &tBr);
-            Gdiplus::Pen chevron(languagePopupOpen_ ? pal.accent : pal.textSecondary, Sf(1.6f));
-            chevron.SetLineCap(Gdiplus::LineCapRound, Gdiplus::LineCapRound, Gdiplus::DashCapRound);
-            const float cx = x + w - Sf(18.0f);
-            const float cy = y + h * 0.5f + Sf(1.0f);
-            if (languagePopupOpen_) {
-                g.DrawLine(&chevron, cx - Sf(4.0f), cy + Sf(2.0f), cx, cy - Sf(2.5f));
-                g.DrawLine(&chevron, cx, cy - Sf(2.5f), cx + Sf(4.0f), cy + Sf(2.0f));
-            } else {
-                g.DrawLine(&chevron, cx - Sf(4.0f), cy - Sf(2.0f), cx, cy + Sf(2.5f));
-                g.DrawLine(&chevron, cx, cy + Sf(2.5f), cx + Sf(4.0f), cy - Sf(2.0f));
+            if (!languagePopupOpen_) {
+                drawText(label, -1, &fBody, Gdiplus::RectF(x + Sf(8.0f), y, w - Sf(42.0f), h), &sfLeft, &tBr);
             }
+            Gdiplus::Pen arrow(languagePopupOpen_ ? pal.accent : pal.textSecondary, Sf(1.7f));
+            arrow.SetLineCap(Gdiplus::LineCapRound, Gdiplus::LineCapRound, Gdiplus::DashCapRound);
+            const float cy = y + h * 0.5f;
+            const float shaftX = x + w - Sf(6.0f);
+            const float tipX = x + w - Sf(18.0f);
+            g.DrawLine(&arrow, shaftX, cy, tipX, cy);
+            g.DrawLine(&arrow, tipX, cy, tipX + Sf(4.5f), cy - Sf(4.5f));
+            g.DrawLine(&arrow, tipX, cy, tipX + Sf(4.5f), cy + Sf(4.5f));
             break;
         }
                 if (isPrimary) {
@@ -1751,12 +1749,6 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
                     else if (item.id == ACT_OPEN_CONFIG) txt = fc::i18n::Tr(L"Open config file");
                     else if (item.id == ACT_RESTORE_CURSOR) txt = fc::i18n::Tr(L"Restore cursors");
                     else if (item.id == ACT_CHECK_UPDATES) txt = fc::i18n::Tr(L"Check for updates");
-                    std::wstring languageText;
-                    if (item.id == ACT_LANGUAGE) {
-                        auto id = std::wstring(currentCfg_.language.begin(), currentCfg_.language.end());
-                        languageText = std::wstring(fc::i18n::Tr(L"Language")) + L": " + (id == L"auto" ? fc::i18n::Tr(L"System language") : fc::i18n::LanguageName(id)) + L" \u25BE";
-                        txt = languageText.c_str();
-                    }
                     Gdiplus::SolidBrush tBr(isHover ? pal.textPrimary : pal.textSecondary);
                     drawText(txt, -1, &fBody,
                         Gdiplus::RectF(x + Sf(12.0f), y, w - Sf(20.0f), h), &sfLeft, &tBr);
@@ -1792,11 +1784,6 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
             DrawRoundRect(g, popupPen, popupX + m.border * 0.5f, popupY + m.border * 0.5f,
                           popupW - m.border, popupH - m.border, radius);
 
-            drawText(fc::i18n::Tr(L"Choose interface language"), -1, &fBodyBold,
-                Gdiplus::RectF(popupX + m.pad + m.labelInset, popupY + m.pad,
-                               popupW - m.pad * 2 - m.labelInset * 2, static_cast<float>(m.headerHeight)),
-                &sfLeft, &brPrimary);
-
             const float sepY = static_cast<float>(popup.top + m.pad + m.headerHeight + m.headerGap + m.rowHeight + m.rowGap);
             Gdiplus::Pen sepPen(pal.railDivider, static_cast<float>(m.separatorHeight));
             g.DrawLine(&sepPen, popupX + m.pad + m.labelInset, sepY,
@@ -1818,16 +1805,20 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
                 const float rowY = static_cast<float>(ir.top);
                 const float rowW = static_cast<float>(ir.right - ir.left);
                 const float rowH = static_cast<float>(ir.bottom - ir.top);
-                if (focused || selected) {
-                    Gdiplus::SolidBrush rowBr(focused ? pal.tileHover : pal.accentSoft);
-                    FillRoundRect(g, rowBr, rowX, rowY, rowW, rowH, Sf(6.0f));
-                }
                 if (selected) {
+                    Gdiplus::SolidBrush rowBr(pal.tileHover);
+                    FillRoundRect(g, rowBr, rowX, rowY, rowW, rowH, Sf(6.0f));
+                    Gdiplus::Pen rowPen(pal.accentBorder, Sf(1.5f));
+                    DrawRoundRect(g, rowPen, rowX + Sf(0.75f), rowY + Sf(0.75f),
+                                  rowW - Sf(1.5f), rowH - Sf(1.5f), Sf(6.0f));
+                } else if (focused) {
+                    Gdiplus::SolidBrush rowBr(pal.tileBg);
+                    FillRoundRect(g, rowBr, rowX, rowY, rowW, rowH, Sf(6.0f));
                     Gdiplus::Pen rowPen(pal.tileBorder, static_cast<float>(m.border));
                     DrawRoundRect(g, rowPen, rowX + m.border * 0.5f, rowY + m.border * 0.5f,
                                   rowW - m.border, rowH - m.border, Sf(6.0f));
                 }
-                Gdiplus::SolidBrush textBr((selected || focused) ? pal.textPrimary : pal.textSecondary);
+                Gdiplus::SolidBrush textBr(selected ? pal.accent : (focused ? pal.textPrimary : pal.textSecondary));
                 drawText(options[i].label.c_str(), -1, selected ? &fBodyBold : &fBody,
                     Gdiplus::RectF(rowX + m.labelInset, rowY, rowW - m.labelInset * 2 - m.checkWidth, rowH),
                     &sfLeft, &textBr);
@@ -2224,17 +2215,18 @@ RECT LanguagePopupAnchorHere(const std::vector<SettingsUI::HitItem>& items, UINT
 LanguagePopupMetrics GetLanguagePopupMetrics(float scale) {
     const auto px = [scale](int dip) { return std::max(1, static_cast<int>(std::lround(dip * scale))); };
     const int pad = px(kLanguagePopupPadDip);
-    const int headerHeight = px(kLanguagePopupHeaderDip);
-    const int headerGap = px(kLanguagePopupHeaderGapDip);
+    const int headerHeight = 0;
+    const int headerGap = 0;
     const int rowHeight = px(kLanguagePopupRowDip);
     const int rowGap = px(kLanguagePopupGapDip);
     const int separatorHeight = px(kLanguagePopupSepHDip);
-    const int margin = px(6);
-    const int labelInset = px(20);
-    const int checkWidth = px(24);
+    const int margin = px(2);
+    const int labelInset = px(4);
+    const int checkWidth = px(14);
     return { pad, headerHeight, headerGap, rowHeight, rowGap, separatorHeight,
              rowHeight + std::max(rowGap, separatorHeight), px(1), px(6),
-             margin, labelInset, checkWidth, kClientHDip - 2 * kLanguagePopupPadDip, 320, px(3) };
+             margin, labelInset, checkWidth, kClientHDip - 2 * kLanguagePopupPadDip,
+             kLanguagePopupWidthDip, px(2) };
 }
 
 // Logical bounds are independent of the placement rule at the current DPI.
@@ -2259,23 +2251,23 @@ RECT LanguagePopupSurface(const std::vector<SettingsUI::LanguageOption>& options
                           const LanguagePopupMetrics& m) {
     const int topLimit = m.pad + m.shadowOffset;
     const int bottomLimit = height - m.pad - m.shadowOffset;
-    RECT surface{ anchor.right + m.margin, anchor.top, 0, 0 };
-    const int surfaceHeight = m.pad * 2 + m.headerHeight + m.headerGap + m.rowHeight + m.rowGap +
+    const float scale = static_cast<float>(m.pad) / static_cast<float>(kLanguagePopupPadDip);
+    const int surfaceWidth = std::clamp(static_cast<int>(std::lround(m.surfaceMaxDip * scale)),
+                                        m.checkWidth + m.labelInset + 2 * m.margin + 2 * m.pad,
+                                        std::max(m.checkWidth + m.labelInset + 2 * m.margin + 2 * m.pad,
+                                                 width - 2 * m.pad - m.shadowOffset));
+    const int surfaceHeight = m.pad * 2 + m.listStep +
                               LanguagePopupViewport(options, width, height, anchor, m);
-    const int maxWidth = std::max(m.checkWidth + m.labelInset, width - m.shadowOffset - m.pad * 2);
-    const int cloud = std::max(static_cast<int>(anchor.right - kLanguageAnchorDip.left),
-                               width - static_cast<int>(kRailWDip));
-    const int desiredWidth = std::clamp(cloud - m.pad - m.margin, m.checkWidth + m.labelInset,
-                                       std::max(m.checkWidth + m.labelInset, m.surfaceMaxDip));
-    const int surfaceWidth = std::max(m.checkWidth + m.labelInset,
-                                      std::min(desiredWidth, maxWidth));
+    const int arrowInset = static_cast<int>(std::lround(20.0f * scale));
+    const int centerY = anchor.top + (anchor.bottom - anchor.top) / 2;
+    RECT surface{ anchor.right - arrowInset - surfaceWidth, centerY - surfaceHeight / 2, 0, 0 };
     surface.right = surface.left + surfaceWidth;
     surface.bottom = surface.top + surfaceHeight;
     if (surface.right > width) ::OffsetRect(&surface, width - surface.right, 0);
     if (surface.bottom > bottomLimit) ::OffsetRect(&surface, 0, bottomLimit - surface.bottom);
     if (surface.left < 0) ::OffsetRect(&surface, -surface.left, 0);
     if (surface.top < 0) ::OffsetRect(&surface, 0, -surface.top);
-    if (surface.top > topLimit) ::OffsetRect(&surface, 0, topLimit - surface.top);
+    if (surface.top < topLimit) ::OffsetRect(&surface, 0, topLimit - surface.top);
     if (surface.right > width) ::OffsetRect(&surface, width - surface.right, 0);
     return surface;
 }
