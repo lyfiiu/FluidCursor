@@ -34,12 +34,14 @@
   "settingsHotkey": "Ctrl+Alt+S",
   "hideTrayIcon": false,
   "glowStrength": 0.14,
+  "glowWidth": 1.00,
   "sparkParticles": false,
   "autoHideDelaySec": 0.00,
   "maxTrailNodes": 48,
   "disabledProcesses": [],
   "customColor": "#1E222B",
   "customAccent": "#FFFFFF",
+  "customGlowColor2": "",
   "customTrailColor": "#3D4454",
   "customSkinPath": ""
 }

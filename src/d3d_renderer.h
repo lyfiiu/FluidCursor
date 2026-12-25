@@ -174,6 +174,7 @@ private:
         float arrowSize = 0.0f;
         float arrowOpacity = 0.0f;
         float glowStrength = 0.0f;
+        float glowWidth = 1.0f;
         float dpiScale = 0.0f;
         float clickScale = 0.0f;
         float arrowAngle = 0.0f;
@@ -183,6 +184,7 @@ private:
         float relHeadY = 0.0f;
         std::string customColorHex;
         std::string customAccentHex;
+        std::string customGlowColor2Hex;
         std::string customTrailHex;
     } staticCache_;
 };

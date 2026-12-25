@@ -73,6 +73,8 @@ void Compare(SdfRasterizer& r, GpuTiles& gpu) {
         cfg.trailStyle = TrailStyle(i % 5);
         cfg.morphAnimation = i % 2 ? MorphAnimStyle::Grow : MorphAnimStyle::Spin;
         cfg.breathingEffect = (i % 7 == 0);
+        cfg.glowWidth = (i % 5 == 0) ? 2.4f : ((i % 5 == 1) ? 0.5f : 1.0f);
+        if (i % 3 == 0) cfg.customGlowColor2Hex = "#F472B6";
         cfg.arrowSize = 29.f;
         const bool trail = i >= shapes * 12;
         auto s = Sample(w, h, trail ? 128 : 0);

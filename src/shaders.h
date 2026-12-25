@@ -25,7 +25,8 @@ cbuffer FrameCB : register(b0)
     float4 trailCoreColor;     // rgba
     float4 trailEdgeColor;     // rgba
     float4 slashParams;        // xy = unit tangent, z = blade intensity
-    float4 morphAnimParams;    // x = morphAnimation (0=Grow, 1=Spin), y = breathWave [0..1], zw = reserved
+    float4 morphAnimParams;    // x = morphAnimation (0=Grow, 1=Spin), y = breathWave [0..1], z = glowWidth [0.3..3.0], w = reserved
+    float4 glow2Color;         // rgb = 2nd glow gradient color, a = 1 if enabled else 0
 
     float4 trailNodes[128];    // xy = local px, z = radius px, w = normalized alpha [0..1]
 #ifndef FC_COMPUTE
@@ -1376,6 +1377,8 @@ float4 ShadeCursor(VSOut inp, int firstSegment, int endSegment)
     float timeSec   = variantParams.z;
     bool growMode   = (morphAnimParams.x < 0.5);
     float breathWave = saturate(morphAnimParams.y);
+    float glowWidth  = clamp(morphAnimParams.z > 0.01 ? morphAnimParams.z : 1.0, 0.30, 3.00);
+    bool hasGlowGrad = (glow2Color.a > 0.5);
 
     float ca = cos(angle);
     float sa = sin(angle);
@@ -1397,7 +1400,8 @@ float4 ShadeCursor(VSOut inp, int firstSegment, int endSegment)
     float dShadow = 1e6;
     float2 rel = pix - head;
     float breathMargin = (breathWave > 0.001) ? (12.0 * dpi) : 0.0;
-    float maxCursorR = cursorSize * 1.55 + 10.0 * dpi + breathMargin;
+    float glowExtraMargin = max(0.0, glowWidth - 1.0) * 6.5 * dpi;
+    float maxCursorR = cursorSize * 1.55 + 10.0 * dpi + breathMargin + glowExtraMargin;
     bool drawFullCursor = (showCursor > 0.5);
     bool nearHead = (drawFullCursor || breathWave > 0.005) && (dot(rel, rel) <= maxCursorR * maxCursorR);
     float cursorPresence = nearHead ? (1.0 - smoothstep(0.08, 0.85 + 0.14 * textFactor, morph)) : 0.0;
@@ -1429,6 +1433,7 @@ float4 ShadeCursor(VSOut inp, int firstSegment, int endSegment)
     // Zero on the centerline, one at the edge, independent of DPI and taper.
     float crossTrail = 1.0;
     float trailGlowAlpha = 0.0;
+    float trailArcGrad = 0.0;
     float dTrailNear = 1e6;
     float trailNearAlpha = 0.0;
     float fluidPhase = 0.0;
@@ -1436,7 +1441,7 @@ float4 ShadeCursor(VSOut inp, int firstSegment, int endSegment)
 
     float aaTrail = max(0.85, 0.95 * dpi);
     float glowScale = (trailStyle == 1) ? 2.15 : ((trailStyle == 4) ? 2.35 : ((trailStyle == 3) ? 0.85 : 1.35));
-    float glowRadius = max(3.6 * dpi, rHead * glowScale);
+    float glowRadius = max(3.6 * dpi, rHead * glowScale) * glowWidth;
 
     float headInset = (showCursor > 0.5)
         ? (1.0 - smoothstep(0.24, 0.86, morph)) * (cursorSize * 0.40) * arrowFactor
@@ -1483,7 +1488,13 @@ float4 ShadeCursor(VSOut inp, int firstSegment, int endSegment)
 
                 float gCov = exp(-max(dBead, 0.0) / max(glowRadius * 0.52, 1.0)) *
                              (1.0 - smoothstep(0.0, glowRadius, dBead));
-                trailGlowAlpha = max(trailGlowAlpha, gCov * nd.w);
+                float gVal = gCov * nd.w;
+                if (gVal >= trailGlowAlpha)
+                {
+                    trailGlowAlpha = gVal;
+                    if (hasGlowGrad)
+                        trailArcGrad = (float)i / max((float)(nBeads - 1), 1.0);
+                }
 
                 if (i < 3 && dBead < dTrailNear)
                 {
@@ -1572,7 +1583,13 @@ float4 ShadeCursor(VSOut inp, int firstSegment, int endSegment)
 
                 float gCov = exp(-max(dSeg, 0.0) / max(glowRadius * 0.48, 1.0)) *
                              (1.0 - smoothstep(0.0, glowRadius, dSeg));
-                trailGlowAlpha = max(trailGlowAlpha, gCov * aSeg);
+                float gVal = gCov * aSeg;
+                if (gVal >= trailGlowAlpha)
+                {
+                    trailGlowAlpha = gVal;
+                    if (hasGlowGrad)
+                        trailArcGrad = ((float)i + h) * invSeg;
+                }
 
                 if (i < 5 && dSeg < dTrailNear)
                 {
@@ -1613,6 +1630,12 @@ inline constexpr const char* kFluidCursorHLSL_Part4 = R"HLSL(
     float3 dynamicTrailCore = trailCoreColor.rgb;
     float3 dynamicTrailEdge = trailEdgeColor.rgb;
     bool hasTrailColor = trailGlowAlpha > 0.0005 || trailCoreAlpha > 0.0005;
+    if (hasGlowGrad && hasTrailColor)
+    {
+        float gMix = saturate(trailArcGrad);
+        dynamicTrailEdge = lerp(dynamicTrailEdge, glow2Color.rgb, gMix);
+        dynamicTrailCore = lerp(dynamicTrailCore, lerp(trailCoreColor.rgb, glow2Color.rgb, 0.42), gMix * 0.52);
+    }
     if (trailStyle == 4 && hasTrailColor)
     {
         float3 irid = 0.56 + 0.44 * cos(fluidPhase + float3(0.0, 2.094, 4.188));
@@ -1660,8 +1683,10 @@ inline constexpr const char* kFluidCursorHLSL_Part4 = R"HLSL(
     float outA = 0.0;
 
     // Layer A: Subtle trail outer contrast edge / luminous neon or fluid halo
+    float glowAlphaBoost = lerp(0.65, 1.0, saturate((glowWidth - 0.30) / 0.70)) *
+                           (1.0 + 0.55 * max(0.0, glowWidth - 1.0));
     float haloBoost = (trailStyle == 1 || trailStyle == 4) ? (0.60 + glowBoost * 0.95) : (0.38 + glowBoost * 0.85);
-    float trailHaloA = saturate(trailGlowAlpha * (trailEdgeColor.a * haloBoost + 0.32 * heat));
+    float trailHaloA = saturate(trailGlowAlpha * (trailEdgeColor.a * haloBoost + 0.32 * heat) * lerp(1.0, glowAlphaBoost, 0.55));
     if (trailHaloA > 0.0005)
     {
         outRGB = dynamicTrailEdge * trailHaloA;
@@ -1669,6 +1694,9 @@ inline constexpr const char* kFluidCursorHLSL_Part4 = R"HLSL(
     }
 
     // Layer B: Soft offset drop shadow + breathing / micro-aura under resting cursor shape
+    float cursorGlowGradT = (hasGlowGrad && nearHead)
+        ? saturate(0.5 + (rel.x * 0.65 + rel.y * 0.76) / max(cursorSize * 1.15, 1.0))
+        : 0.0;
     [branch]
     if (nearHead && cursorPresence > 0.005)
     {
@@ -1681,24 +1709,27 @@ inline constexpr const char* kFluidCursorHLSL_Part4 = R"HLSL(
             float sA = shadowCov * arrowShadowColor.a * cursorPresence;
             if (sA > 0.0005)
             {
-                float3 sPremul = arrowShadowColor.rgb * sA;
+                float3 shCol = hasGlowGrad ? lerp(arrowShadowColor.rgb, glow2Color.rgb * 0.55, cursorGlowGradT * 0.65) : arrowShadowColor.rgb;
+                float3 sPremul = shCol * sA;
                 outRGB = sPremul + outRGB * (1.0 - sA);
                 outA = sA + outA * (1.0 - sA);
             }
         }
 
-        float auraR = (5.5 + 9.5 * breathWave) * dpi;
+        float auraR = (5.5 * glowWidth + 9.5 * breathWave) * dpi;
         float auraFade = cursorPresence * (0.22 + glowBoost * 0.85);
         float breathAuraBase = breathWave * 0.50 * cursorPresence;
         if ((drawFullCursor || breathWave > 0.005) && (auraFade > 0.01 || breathAuraBase > 0.005) && dFused < auraR)
         {
             float auraCov = exp(-max(dFused, 0.0) / max(auraR * 0.45, 1.0)) *
                             (1.0 - smoothstep(0.0, auraR, dFused));
-            float baseAuraA = drawFullCursor ? (trailEdgeColor.a * auraFade * 0.42) : 0.0;
+            float baseAuraEdgeA = (glowWidth > 1.05) ? max(trailEdgeColor.a, 0.32) : trailEdgeColor.a;
+            float baseAuraA = drawFullCursor ? saturate(baseAuraEdgeA * auraFade * 0.42 * glowAlphaBoost) : 0.0;
             float aA = saturate(auraCov * (baseAuraA + breathAuraBase) * outsideMask);
             if (aA > 0.0005)
             {
                 float3 auraCol = lerp(trailEdgeColor.rgb, trailCoreColor.rgb, 0.48 * breathWave);
+                if (hasGlowGrad) auraCol = lerp(auraCol, glow2Color.rgb, cursorGlowGradT);
                 float3 aPremul = auraCol * aA;
                 outRGB = aPremul + outRGB * (1.0 - aA);
                 outA = aA + outA * (1.0 - aA);
@@ -1746,7 +1777,7 @@ inline constexpr const char* kFluidCursorHLSL_Part4 = R"HLSL(
         float slenderFactor = lerp(prevSlender, currSlender, shapeBlend);
         float highContrastBoost = smoothstep(0.92, 0.98, arrowRimColor.a);
         float rimWidth = (lerp(1.02, 0.92, slenderFactor) + 0.14 * highContrastBoost * (1.0 - 0.65 * slenderFactor)) * dpi;
-        float outerExtend = (0.52 * slenderFactor + 0.24 * highContrastBoost) * dpi;
+        float outerExtend = (0.52 * slenderFactor + 0.24 * highContrastBoost + max(0.0, glowWidth - 1.0) * 0.45) * dpi;
         // Crisp origami center fold crease line along tip -> keel for PaperPlane style
         if (cursorStyle == 4 && arrowFactor > 0.05 && dCursor < -0.15 * dpi)
         {
@@ -1768,7 +1799,8 @@ inline constexpr const char* kFluidCursorHLSL_Part4 = R"HLSL(
         float rimA = rimMask * arrowRimColor.a * rimPresence;
         if (rimA > 0.0005)
         {
-            float3 rPremul = arrowRimColor.rgb * rimA;
+            float3 rimCol = hasGlowGrad ? lerp(arrowRimColor.rgb, glow2Color.rgb, cursorGlowGradT) : arrowRimColor.rgb;
+            float3 rPremul = rimCol * rimA;
             outRGB = rPremul + outRGB * (1.0 - rimA);
             outA = rimA + outA * (1.0 - rimA);
         }

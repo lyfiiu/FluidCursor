@@ -220,5 +220,9 @@
   "Hotkey conflict: already used by another app (click to change)": "快捷键冲突：已被其他程序占用（点击修改）",
   ").\n\nDownload and install now (your config.json will be preserved)?\nClick No to open GitHub Releases instead.": "）。\n\n是否立即下载并原地更新（完整保留你的 config.json 配置）？\n点击「否」将改为在浏览器中打开 GitHub Releases。",
   "Update downloaded and verified. Restart FluidCursor now to apply?": "新版更新包已下载并完成 SHA-256 校验，是否立即重启 FluidCursor 完成升级？",
-  "Update download or verification failed. Open GitHub Releases in your browser instead?": "更新下载或校验失败，是否改为在浏览器中打开 GitHub Releases 下载？"
+  "Update download or verification failed. Open GitHub Releases in your browser instead?": "更新下载或校验失败，是否改为在浏览器中打开 GitHub Releases 下载？",
+  "Glow width": "光晕粗细",
+  "Glow 2": "渐变光晕",
+  "Choose second glow color for gradient (right-click to clear)": "点击设置第二光晕颜色开启渐变（右键清除恢复单色）",
+  "Adjust cursor and trail outer glow thickness": "调节指针与拖尾外侧光晕的扩散粗细"
 }

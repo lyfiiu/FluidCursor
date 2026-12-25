@@ -7,8 +7,8 @@
 
 namespace fc {
 
-inline constexpr const wchar_t* kAppVersionW = L"2.1.0";
-inline constexpr const char* kAppVersionA = "2.1.0";
+inline constexpr const wchar_t* kAppVersionW = L"2.2.0";
+inline constexpr const char* kAppVersionA = "2.2.0";
 
 // Standard upper-left pointer rest orientation (-116 deg in screen Y-down coords)
 inline constexpr float kRestAngleRad = -2.0245819f;
@@ -59,6 +59,7 @@ struct ThemeColors {
     ColorRGBA arrowShadow;     // Soft drop shadow / halo for readability on any background
     ColorRGBA trailCore;       // Main trail ribbon color (RGB, alpha controlled separately)
     ColorRGBA trailEdge;       // Subtle contrast edge / outer glow tint of trail
+    ColorRGBA glowColor2{ 0.0f, 0.0f, 0.0f, 0.0f }; // Optional 2nd glow gradient color (a = 1 when enabled)
     float trailAlphaScale = 1.0f;
     float glowBoost = 0.0f;
 };
@@ -107,6 +108,7 @@ struct AppConfig {
     std::string settingsHotkey = "Ctrl+Alt+S";
     bool hideTrayIcon = false;        // Hide taskbar tray icon (reopen settings via hotkey or re-launching exe)
     float glowStrength = 0.14f;
+    float glowWidth = 1.0f;           // Outer glow / halo thickness multiplier [0.30..3.00]
     bool sparkParticles = false;      // Emit short-lived sparks behind fast pointer movement
     float autoHideDelaySec = 0.0f;    // 0 = disabled; >0 = smoothly fade out cursor after N idle seconds
     int maxTrailNodes = 48;           // 12..128 spline nodes (higher = zero segmentation on fast wide arcs)
@@ -115,6 +117,7 @@ struct AppConfig {
     // Explicit HEX colors (synchronized transparently by ApplyPreset; edited directly in Custom mode)
     std::string customColorHex = "#1E222B";
     std::string customAccentHex = "#FFFFFF";
+    std::string customGlowColor2Hex = "";
     std::string customTrailHex = "#3D4454";
 
     // Optional path to user-imported .cur / .ani / .png cursor skin or folder (active when cursorStyle == CustomSkin)

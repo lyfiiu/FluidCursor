@@ -839,15 +839,17 @@ void MotionEngine::StepInto(
     prevFrameY_ = headY_;
 
     // 10. Compute tight AABB + trail-only AABB + Oriented Bounding Box (OBB)
+    const float glowW = std::clamp(cfg.glowWidth, 0.30f, 3.00f);
     const float breathExtraDip = cfg.breathingEffect ? 12.0f : 0.0f;
-    const float cursorPad = (cfg.arrowSize * 1.75f * std::max(1.0f, shakeScale_) + cfg.trailWidth + 20.0f + breathExtraDip) * dpiScale;
+    const float glowCursorExtraDip = std::max(0.0f, glowW - 1.0f) * 8.0f;
+    const float cursorPad = (cfg.arrowSize * 1.75f * std::max(1.0f, shakeScale_) + cfg.trailWidth + 20.0f + breathExtraDip + glowCursorExtraDip) * dpiScale;
     float minX = headX_ - cursorPad;
     float minY = headY_ - cursorPad;
     float maxX = headX_ + cursorPad;
     float maxY = headY_ + cursorPad;
 
     float tMinX = 1e9f, tMinY = 1e9f, tMaxX = -1e9f, tMaxY = -1e9f;
-    const float glowExtra = std::max(16.0f * dpiScale, cfg.trailWidth * 1.35f * dpiScale);
+    const float glowExtra = std::max(16.0f * dpiScale, cfg.trailWidth * 1.35f * dpiScale) * std::max(1.0f, glowW);
     for (const auto& node : snap.trail) {
         float rPad = node.radius + glowExtra;
         float nx0 = node.x - rPad, nx1 = node.x + rPad;

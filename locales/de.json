@@ -220,5 +220,9 @@
   "Hotkey conflict: already used by another app (click to change)": "Konflikt: bereits von einer anderen App belegt (klicken zum Ändern)",
   ").\n\nDownload and install now (your config.json will be preserved)?\nClick No to open GitHub Releases instead.": ").\n\nJetzt herunterladen und installieren (config.json bleibt erhalten)?\nKlicke auf Nein, um stattdessen GitHub Releases zu öffnen.",
   "Update downloaded and verified. Restart FluidCursor now to apply?": "Update heruntergeladen und geprüft. FluidCursor jetzt neu starten?",
-  "Update download or verification failed. Open GitHub Releases in your browser instead?": "Download oder Prüfung fehlgeschlagen. GitHub Releases im Browser öffnen?"
+  "Update download or verification failed. Open GitHub Releases in your browser instead?": "Download oder Prüfung fehlgeschlagen. GitHub Releases im Browser öffnen?",
+  "Glow width": "Leuchtbreite",
+  "Glow 2": "Leuchten 2",
+  "Choose second glow color for gradient (right-click to clear)": "Zweite Leuchtfarbe für Verlauf wählen (Rechtsklick zum Löschen)",
+  "Adjust cursor and trail outer glow thickness": "Breite des äußeren Leuchtens für Zeiger und Spur anpassen"
 }

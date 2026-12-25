@@ -61,9 +61,11 @@ struct HardwareCursorVisualKey {
     int arrowSizeTenths = 220;
     int arrowOpacityPct = 94;
     int glowStrengthPct = 18;
+    int glowWidthPct = 100;
     int scalePct = 100;
     std::string customColorHex;
     std::string customAccentHex;
+    std::string customGlowColor2Hex;
     std::string customTrailHex;
 
     bool operator==(const HardwareCursorVisualKey& o) const {
@@ -73,9 +75,11 @@ struct HardwareCursorVisualKey {
                arrowSizeTenths == o.arrowSizeTenths &&
                arrowOpacityPct == o.arrowOpacityPct &&
                glowStrengthPct == o.glowStrengthPct &&
+               glowWidthPct == o.glowWidthPct &&
                scalePct == o.scalePct &&
                customColorHex == o.customColorHex &&
                customAccentHex == o.customAccentHex &&
+               customGlowColor2Hex == o.customGlowColor2Hex &&
                customTrailHex == o.customTrailHex;
     }
     bool operator!=(const HardwareCursorVisualKey& o) const { return !(*this == o); }
@@ -89,9 +93,11 @@ HardwareCursorVisualKey MakeHardwareCursorKey(const AppConfig& cfg, float effect
     k.arrowSizeTenths = static_cast<int>(std::lround(cfg.arrowSize * 10.0f));
     k.arrowOpacityPct = static_cast<int>(std::lround(cfg.arrowOpacity * 100.0f));
     k.glowStrengthPct = static_cast<int>(std::lround(cfg.glowStrength * 100.0f));
+    k.glowWidthPct = static_cast<int>(std::lround(cfg.glowWidth * 100.0f));
     k.scalePct = static_cast<int>(std::lround(effectiveScale * 100.0f));
     k.customColorHex = cfg.customColorHex;
     k.customAccentHex = cfg.customAccentHex;
+    k.customGlowColor2Hex = cfg.customGlowColor2Hex;
     k.customTrailHex = cfg.customTrailHex;
     return k;
 }

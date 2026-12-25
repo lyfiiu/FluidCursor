@@ -457,6 +457,13 @@ ThemeColors AppConfig::ResolveTheme() const {
         t.trailAlphaScale *= 0.85f;
     }
 
+    float g2r = 0.0f, g2g = 0.0f, g2b = 0.0f;
+    if (!customGlowColor2Hex.empty() && ParseHexRGB(customGlowColor2Hex, g2r, g2g, g2b)) {
+        t.glowColor2 = { g2r, g2g, g2b, 1.0f };
+    } else {
+        t.glowColor2 = { 0.0f, 0.0f, 0.0f, 0.0f };
+    }
+
     return t;
 }
 
@@ -619,6 +626,7 @@ bool MatchesPresetTemplate(const AppConfig& cfg, ThemePreset p) {
            cfg.physicsMotionBlur == ref.physicsMotionBlur &&
            cfg.clickPulse == ref.clickPulse &&
            NearF(cfg.arrowSize, ref.arrowSize, 0.4f) &&
+           NearF(cfg.glowWidth, ref.glowWidth, 0.04f) &&
            NearF(cfg.trailWidth, ref.trailWidth, 0.55f) &&
            NearF(cfg.trailDurationMs, ref.trailDurationMs, 3.0f) &&
            NearF(cfg.trailOpacity, ref.trailOpacity, 0.015f) &&
@@ -628,6 +636,7 @@ bool MatchesPresetTemplate(const AppConfig& cfg, ThemePreset p) {
            cfg.maxTrailNodes == ref.maxTrailNodes &&
            SameHex(cfg.customColorHex, ref.customColorHex) &&
            SameHex(cfg.customAccentHex, ref.customAccentHex) &&
+           SameHex(cfg.customGlowColor2Hex, ref.customGlowColor2Hex) &&
            SameHex(cfg.customTrailHex, ref.customTrailHex);
 }
 
@@ -657,12 +666,14 @@ void AppConfig::ApplyPreset(ThemePreset p) {
     trailDurationMs   = ref.trailDurationMs;
     trailOpacity      = ref.trailOpacity;
     glowStrength      = ref.glowStrength;
+    glowWidth         = ref.glowWidth;
     morphStartSpeed   = ref.morphStartSpeed;
     morphInMs         = ref.morphInMs;
     morphOutMs        = ref.morphOutMs;
     maxTrailNodes     = ref.maxTrailNodes;
     customColorHex    = ref.customColorHex;
     customAccentHex   = ref.customAccentHex;
+    customGlowColor2Hex = ref.customGlowColor2Hex;
     customTrailHex    = ref.customTrailHex;
 }
 
@@ -767,6 +778,7 @@ bool ConfigManager::Load() {
     ExtractJsonString(content, "settingsHotkey", config_.settingsHotkey);
     ExtractJsonBool(content, "hideTrayIcon", config_.hideTrayIcon);
     ExtractJsonFloat(content, "glowStrength", config_.glowStrength);
+    ExtractJsonFloat(content, "glowWidth", config_.glowWidth);
     ExtractJsonBool(content, "sparkParticles", config_.sparkParticles);
     ExtractJsonFloat(content, "autoHideDelaySec", config_.autoHideDelaySec);
     ExtractJsonInt(content, "maxTrailNodes", config_.maxTrailNodes);
@@ -775,6 +787,9 @@ bool ConfigManager::Load() {
     ExtractJsonString(content, "customSkinPath", config_.customSkinPath);
     const bool hasCustomColor = ExtractJsonString(content, "customColor", config_.customColorHex);
     const bool hasCustomAccent = ExtractJsonString(content, "customAccent", config_.customAccentHex);
+    if (!ExtractJsonString(content, "customGlowColor2", config_.customGlowColor2Hex)) {
+        config_.customGlowColor2Hex.clear();
+    }
     const bool hasCustomTrail = ExtractJsonString(content, "customTrailColor", config_.customTrailHex);
     if (config_.preset != ThemePreset::Custom && (!hasCustomColor || !hasCustomAccent || !hasCustomTrail || config_.customTrailHex.empty())) {
         const AppConfig tpl = MakePresetTemplate(config_.preset);
@@ -804,6 +819,7 @@ void ConfigManager::ClampConfig(AppConfig& cfg) {
     cfg.morphInMs        = std::clamp(cfg.morphInMs, 15.0f, 300.0f);
     cfg.morphOutMs       = std::clamp(cfg.morphOutMs, 30.0f, 500.0f);
     cfg.glowStrength     = std::clamp(cfg.glowStrength, 0.0f, 1.0f);
+    cfg.glowWidth        = std::clamp(cfg.glowWidth, 0.30f, 3.00f);
     cfg.autoHideDelaySec = std::clamp(cfg.autoHideDelaySec, 0.0f, 300.0f);
     cfg.maxTrailNodes    = std::clamp(cfg.maxTrailNodes, 12, 128);
     cfg.remoteCursorScale = std::clamp(cfg.remoteCursorScale, 0.20f, 2.50f);
@@ -906,6 +922,7 @@ bool ConfigManager::Save() const {
     ofs << "  \"settingsHotkey\": \"" << config_.settingsHotkey << "\",\n";
     ofs << "  \"hideTrayIcon\": " << (config_.hideTrayIcon ? "true" : "false") << ",\n";
     ofs << "  \"glowStrength\": " << config_.glowStrength << ",\n";
+    ofs << "  \"glowWidth\": " << config_.glowWidth << ",\n";
     ofs << "  \"sparkParticles\": " << (config_.sparkParticles ? "true" : "false") << ",\n";
     ofs << "  \"autoHideDelaySec\": " << config_.autoHideDelaySec << ",\n";
     ofs << "  \"maxTrailNodes\": " << config_.maxTrailNodes << ",\n";
@@ -917,6 +934,7 @@ bool ConfigManager::Save() const {
     ofs << "],\n";
     ofs << "  \"customColor\": \"" << EscapeJsonString(config_.customColorHex) << "\",\n";
     ofs << "  \"customAccent\": \"" << EscapeJsonString(config_.customAccentHex) << "\",\n";
+    ofs << "  \"customGlowColor2\": \"" << EscapeJsonString(config_.customGlowColor2Hex) << "\",\n";
     ofs << "  \"customTrailColor\": \"" << EscapeJsonString(config_.customTrailHex) << "\",\n";
     ofs << "  \"customSkinPath\": \"" << EscapeJsonString(config_.customSkinPath) << "\"\n";
     ofs << "}\n";

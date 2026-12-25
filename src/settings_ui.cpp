@@ -66,6 +66,7 @@ enum ActionId : int {
 
 enum SliderId : int {
     SLD_ARROW_SIZE = 0,
+    SLD_GLOW_WIDTH,
     SLD_TRAIL_WIDTH,
     SLD_TRAIL_DUR,
     SLD_TRAIL_OPACITY,
@@ -88,15 +89,16 @@ struct SliderSpec {
 
 constexpr SliderSpec kSliderSpecs[SLD_COUNT] = {
     { L"Pointer size",     12.0f,  56.0f,  1.0f, true  },
-    { L"Trail width",      3.0f,  32.0f,  0.5f, true  },
-    { L"Trail duration",     60.0f, 500.0f,  5.0f, true  },
-    { L"Trail opacity",    5.0f, 100.0f,  1.0f, true  },
-    { L"Path nodes", 12.0f, 128.0f,  4.0f, true  },
-    { L"Start speed", 40.0f, 800.0f, 10.0f, true  },
-    { L"Morph-in time", 15.0f, 200.0f,  5.0f, true  },
-    { L"Morph-out time", 30.0f, 300.0f,  5.0f, true  },
-    { L"Idle auto-hide",  0.0f,  30.0f,  1.0f, false },
-    { L"HW pointer size", 20.0f, 250.0f,  5.0f, false }
+    { L"Glow width",       30.0f, 300.0f, 10.0f, true  },
+    { L"Trail width",       3.0f,  32.0f,  0.5f, true  },
+    { L"Trail duration",   60.0f, 500.0f,  5.0f, true  },
+    { L"Trail opacity",     5.0f, 100.0f,  1.0f, true  },
+    { L"Path nodes",       12.0f, 128.0f,  4.0f, true  },
+    { L"Start speed",      40.0f, 800.0f, 10.0f, true  },
+    { L"Morph-in time",    15.0f, 200.0f,  5.0f, true  },
+    { L"Morph-out time",   30.0f, 300.0f,  5.0f, true  },
+    { L"Idle auto-hide",    0.0f,  30.0f,  1.0f, false },
+    { L"HW pointer size",  20.0f, 250.0f,  5.0f, false }
 };
 
 struct Palette {
@@ -321,6 +323,7 @@ std::string VkToKeyName(WPARAM vk) {
 float GetSliderValue(const AppConfig& cfg, int sliderId) {
     switch (sliderId) {
     case SLD_ARROW_SIZE:    return cfg.arrowSize;
+    case SLD_GLOW_WIDTH:    return cfg.glowWidth * 100.0f;
     case SLD_TRAIL_WIDTH:   return cfg.trailWidth;
     case SLD_TRAIL_DUR:     return cfg.trailDurationMs;
     case SLD_TRAIL_OPACITY: return cfg.trailOpacity * 100.0f;
@@ -337,6 +340,7 @@ float GetSliderValue(const AppConfig& cfg, int sliderId) {
 void SetSliderValue(AppConfig& cfg, int sliderId, float val) {
     switch (sliderId) {
     case SLD_ARROW_SIZE:    cfg.arrowSize = std::round(val); break;
+    case SLD_GLOW_WIDTH:    cfg.glowWidth = std::clamp(std::round(val / 10.0f) * 0.1f, 0.30f, 3.00f); break;
     case SLD_TRAIL_WIDTH:   cfg.trailWidth = std::round(val * 2.0f) * 0.5f; break;
     case SLD_TRAIL_DUR:     cfg.trailDurationMs = std::round(val); break;
     case SLD_TRAIL_OPACITY: cfg.trailOpacity = std::clamp(std::round(val) / 100.0f, 0.05f, 1.0f); break;
@@ -358,6 +362,9 @@ std::wstring FormatSliderValue(const AppConfig& cfg, int sliderId) {
     switch (sliderId) {
     case SLD_ARROW_SIZE:
         std::swprintf(buf, 32, L"%d px", static_cast<int>(std::lround(cfg.arrowSize)));
+        break;
+    case SLD_GLOW_WIDTH:
+        std::swprintf(buf, 32, L"%d%%", static_cast<int>(std::lround(cfg.glowWidth * 100.0f)));
         break;
     case SLD_TRAIL_WIDTH:
         std::swprintf(buf, 32, L"%.1f px", cfg.trailWidth);
@@ -814,17 +821,19 @@ void SettingsUI::SetTooltipText(const std::wstring& text, const RECT& area) {
 
 void SettingsUI::EnsurePreviewBitmaps() {
     const float dpiScale = static_cast<float>(dpi_) / 96.0f;
-    char keyBuf[512]{};
+    char keyBuf[640]{};
     std::snprintf(
         keyBuf, sizeof(keyBuf),
-        "%d|%s|%s|%s|%s|%.2f|%.2f|%u",
+        "%d|%s|%s|%s|%s|%s|%.2f|%.2f|%.2f|%u",
         static_cast<int>(currentCfg_.preset),
         currentCfg_.customColorHex.c_str(),
         currentCfg_.customAccentHex.c_str(),
+        currentCfg_.customGlowColor2Hex.c_str(),
         currentCfg_.customTrailHex.c_str(),
         currentCfg_.customSkinPath.c_str(),
         currentCfg_.arrowOpacity,
         currentCfg_.glowStrength,
+        currentCfg_.glowWidth,
         dpi_);
     if (previewCacheKey_ == keyBuf && cursorPreviews_[0] && trailPreviews_[0]) {
         return;
@@ -979,7 +988,7 @@ void SettingsUI::RebuildLayout() {
             add(HitKind::PresetTile, i, px, py, 162, 42, tip);
         }
 
-        // Card 2: 8 Pure-Graphical Cursor Tiles (8*58 + 7*6 = 506, x = 203..709) + 5 Trail Tiles + 3 Color Swatches
+        // Card 2: 8 Pure-Graphical Cursor Tiles (8*58 + 7*6 = 506, x = 203..709) + 5 Trail Tiles + 4 Color Swatches
         for (int i = 0; i < 8; ++i) {
             const wchar_t* tip = CursorStyleDisplayName(static_cast<CursorStyle>(i));
             if (i == static_cast<int>(CursorStyle::Native)) {
@@ -987,47 +996,53 @@ void SettingsUI::RebuildLayout() {
             } else if (i == static_cast<int>(CursorStyle::CustomSkin)) {
                 tip = fc::i18n::Tr(L"Import custom .cur / .ani / .png cursor skin (click again to change)");
             }
-            add(HitKind::CursorTile, i, 203 + i * 64, 222, 58, 54, tip);
+            add(HitKind::CursorTile, i, 203 + i * 64, 220, 58, 54, tip);
         }
         for (int i = 0; i < 5; ++i) {
-            add(HitKind::TrailTile, i, 205 + i * 102, 306, 94, 54,
+            add(HitKind::TrailTile, i, 205 + i * 102, 302, 94, 54,
                 TrailStyleDisplayName(static_cast<TrailStyle>(i)));
         }
-        add(HitKind::ColorSwatch, 0, 204,       390, 162, 32, fc::i18n::Tr(L"Choose pointer color (switches to Custom)"));
-        add(HitKind::ColorSwatch, 1, 204 + 171, 390, 162, 32, fc::i18n::Tr(L"Choose glow/outline color (switches to Custom)"));
-        add(HitKind::ColorSwatch, 2, 204 + 342, 390, 162, 32, fc::i18n::Tr(L"Choose trail color (switches to Custom)"));
+        // 4 Color Swatches across 504px (4*120 + 3*8 = 504): Pointer, Glow 1, Glow 2 (gradient), Trail
+        add(HitKind::ColorSwatch, 0, 204,       384, 120, 42, fc::i18n::Tr(L"Choose pointer color (switches to Custom)"));
+        add(HitKind::ColorSwatch, 1, 204 + 128, 384, 120, 42, fc::i18n::Tr(L"Choose glow/outline color (switches to Custom)"));
+        add(HitKind::ColorSwatch, 2, 204 + 256, 384, 120, 42, fc::i18n::Tr(L"Choose second glow color for gradient (right-click to clear)"));
+        add(HitKind::ColorSwatch, 3, 204 + 384, 384, 120, 42, fc::i18n::Tr(L"Choose trail color (switches to Custom)"));
 
         // Card 3: Morph Animation (2 cards) + Speed Effects (3 pills) + Real-time Invert & Breathing Glow (2 pills)
-        add(HitKind::MorphTile, 0, 204,       476, 247, 44,
+        add(HitKind::MorphTile, 0, 204,       476, 247, 42,
             fc::i18n::Tr(L"Default: stretch along the shape without rotating"));
-        add(HitKind::MorphTile, 1, 204 + 257, 476, 247, 44,
+        add(HitKind::MorphTile, 1, 204 + 257, 476, 247, 42,
             fc::i18n::Tr(L"Classic: rotate toward movement, then return along an arc"));
 
-        add(HitKind::ToggleSwitch, TGL_SPEED_COLORS, 204,       528, 162, 32, fc::i18n::Tr(L"Brighter trail core at higher speeds"));
-        add(HitKind::ToggleSwitch, TGL_SLASH_EFFECT, 204 + 171, 528, 162, 32, fc::i18n::Tr(L"Sharp highlight during fast movement"));
-        add(HitKind::ToggleSwitch, TGL_SPARKS,       204 + 342, 528, 162, 32, fc::i18n::Tr(L"Small sparks behind fast movement"));
+        add(HitKind::ToggleSwitch, TGL_SPEED_COLORS, 204,       526, 162, 32, fc::i18n::Tr(L"Brighter trail core at higher speeds"));
+        add(HitKind::ToggleSwitch, TGL_SLASH_EFFECT, 204 + 171, 526, 162, 32, fc::i18n::Tr(L"Sharp highlight during fast movement"));
+        add(HitKind::ToggleSwitch, TGL_SPARKS,       204 + 342, 526, 162, 32, fc::i18n::Tr(L"Small sparks behind fast movement"));
 
-        add(HitKind::ToggleSwitch, TGL_REAL_INVERT,  204,       566, 247, 32, fc::i18n::Tr(L"True Windows hardware XOR background-inverting cursor"));
-        add(HitKind::ToggleSwitch, TGL_BREATHING,    204 + 257, 566, 247, 32, fc::i18n::Tr(L"Subtle sinusoidal breathing glow while resting"));
+        add(HitKind::ToggleSwitch, TGL_REAL_INVERT,  204,       564, 247, 32, fc::i18n::Tr(L"True Windows hardware XOR background-inverting cursor"));
+        add(HitKind::ToggleSwitch, TGL_BREATHING,    204 + 257, 564, 247, 32, fc::i18n::Tr(L"Subtle sinusoidal breathing glow while resting"));
     } else if (activeTab_ == 1) {
-        // Card 1: 5 Size & Trail Sliders (full inner width 504)
-        for (int i = 0; i < 5; ++i) {
-            add(HitKind::Slider, i, 204, 74 + i * 32, 504, 26, fc::i18n::Tr(kSliderSpecs[i].label));
+        // Card 1: 6 Size, Glow & Trail Sliders (full inner width 504)
+        for (int i = 0; i < 6; ++i) {
+            const wchar_t* tip = (i == SLD_GLOW_WIDTH)
+                ? fc::i18n::Tr(L"Adjust cursor and trail outer glow thickness")
+                : fc::i18n::Tr(kSliderSpecs[i].label);
+            add(HitKind::Slider, i, 204, 68 + i * 29, 504, 25, tip);
         }
         // Card 2: 5 Morph & Response Sliders
         for (int i = 0; i < 5; ++i) {
-            const wchar_t* tip = (i + 5 == SLD_REMOTE_SCALE)
+            const int sid = i + 6;
+            const wchar_t* tip = (sid == SLD_REMOTE_SCALE)
                 ? fc::i18n::Tr(L"Adjust hardware pointer size in hardware and remote modes")
-                : fc::i18n::Tr(kSliderSpecs[i+5].label);
-            add(HitKind::Slider, i + 5, 204, 280 + i * 32, 504, 26, tip);
+                : fc::i18n::Tr(kSliderSpecs[sid].label);
+            add(HitKind::Slider, sid, 204, 286 + i * 30, 504, 25, tip);
         }
         // Card 3: Trail/Morph master switches (2 cols) + 3 Physics & Interaction toggles (3 cols)
-        add(HitKind::ToggleSwitch, TGL_ENABLE_TRAIL, 204,       494, 247, 38, fc::i18n::Tr(L"Show fluid trail behind fast cursor movement"));
-        add(HitKind::ToggleSwitch, TGL_ENABLE_MORPH, 204 + 257, 494, 247, 38, fc::i18n::Tr(L"Melt cursor smoothly into trail during fast movement"));
+        add(HitKind::ToggleSwitch, TGL_ENABLE_TRAIL, 204,       488, 247, 38, fc::i18n::Tr(L"Show fluid trail behind fast cursor movement"));
+        add(HitKind::ToggleSwitch, TGL_ENABLE_MORPH, 204 + 257, 488, 247, 38, fc::i18n::Tr(L"Melt cursor smoothly into trail during fast movement"));
 
-        add(HitKind::ToggleSwitch, TGL_PHYSICS_BLUR, 204,       542, 162, 40, fc::i18n::Tr(L"Motion blur based on physical movement per frame"));
-        add(HitKind::ToggleSwitch, TGL_CLICK_PULSE,  204 + 171, 542, 162, 40, fc::i18n::Tr(L"Brief scale and glow pulse when left-clicking"));
-        add(HitKind::ToggleSwitch, TGL_SHAKE_LOCATE, 204 + 342, 542, 162, 40, fc::i18n::Tr(L"Enlarge pointer when shaking the mouse rapidly"));
+        add(HitKind::ToggleSwitch, TGL_PHYSICS_BLUR, 204,       536, 162, 40, fc::i18n::Tr(L"Motion blur based on physical movement per frame"));
+        add(HitKind::ToggleSwitch, TGL_CLICK_PULSE,  204 + 171, 536, 162, 40, fc::i18n::Tr(L"Brief scale and glow pulse when left-clicking"));
+        add(HitKind::ToggleSwitch, TGL_SHAKE_LOCATE, 204 + 342, 536, 162, 40, fc::i18n::Tr(L"Enlarge pointer when shaking the mouse rapidly"));
     } else {
         // Card 1: 3 Render Engine Cards (3*162 + 2*9 = 504)
         add(HitKind::EngineCard, 0, 204,       80, 162, 80, fc::i18n::Tr(L"CPU tile rendering: about 5 MB RAM, no GPU driver loaded"));
@@ -1250,23 +1265,23 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
             {
                 Gdiplus::SolidBrush cBr(pal.cardBg);
                 Gdiplus::Pen cPen(pal.cardBorder, 1.0f);
-                FillRoundRect(g, cBr, Sf(190.0f), Sf(194.0f), Sf(532.0f), Sf(242.0f), Sf(12.0f));
-                DrawRoundRect(g, cPen, Sf(190.0f) + 0.5f, Sf(194.0f) + 0.5f, Sf(532.0f) - 1.0f, Sf(242.0f) - 1.0f, Sf(12.0f));
-                drawText(fc::i18n::Tr(L"Pointer style"), -1, &fCardTitle, Gdiplus::RectF(Sf(204.0f), Sf(200.0f), Sf(140.0f), Sf(18.0f)), &sfLeft, &brPrimary);
-                drawText(fc::i18n::Tr(L"Hover to preview name"), -1, &fSmall, Gdiplus::RectF(Sf(520.0f), Sf(201.0f), Sf(186.0f), Sf(16.0f)), &sfRight, &brMuted);
-                drawText(fc::i18n::Tr(L"Trail style"), -1, &fCardTitle, Gdiplus::RectF(Sf(204.0f), Sf(284.0f), Sf(140.0f), Sf(18.0f)), &sfLeft, &brPrimary);
-                drawText(fc::i18n::Tr(L"Color tuning"), -1, &fCardTitle, Gdiplus::RectF(Sf(204.0f), Sf(368.0f), Sf(140.0f), Sf(18.0f)), &sfLeft, &brPrimary);
+                FillRoundRect(g, cBr, Sf(190.0f), Sf(194.0f), Sf(532.0f), Sf(244.0f), Sf(12.0f));
+                DrawRoundRect(g, cPen, Sf(190.0f) + 0.5f, Sf(194.0f) + 0.5f, Sf(532.0f) - 1.0f, Sf(244.0f) - 1.0f, Sf(12.0f));
+                drawText(fc::i18n::Tr(L"Pointer style"), -1, &fCardTitle, Gdiplus::RectF(Sf(204.0f), Sf(199.0f), Sf(140.0f), Sf(18.0f)), &sfLeft, &brPrimary);
+                drawText(fc::i18n::Tr(L"Hover to preview name"), -1, &fSmall, Gdiplus::RectF(Sf(520.0f), Sf(200.0f), Sf(186.0f), Sf(16.0f)), &sfRight, &brMuted);
+                drawText(fc::i18n::Tr(L"Trail style"), -1, &fCardTitle, Gdiplus::RectF(Sf(204.0f), Sf(281.0f), Sf(140.0f), Sf(18.0f)), &sfLeft, &brPrimary);
+                drawText(fc::i18n::Tr(L"Color tuning"), -1, &fCardTitle, Gdiplus::RectF(Sf(204.0f), Sf(362.0f), Sf(140.0f), Sf(18.0f)), &sfLeft, &brPrimary);
             }
-            drawCardShell(190, 444, 532, 162, fc::i18n::Tr(L"Morph & speed effects"));
+            drawCardShell(190, 446, 532, 160, fc::i18n::Tr(L"Morph & speed effects"));
         } else if (activeTab_ == 1) {
             drawText(fc::i18n::Tr(L"Motion & behavior"), -1, &fPageTitle,
                 Gdiplus::RectF(Sf(190.0f), Sf(12.0f), Sf(260.0f), Sf(24.0f)), &sfLeft, &brPrimary);
             drawText(fc::i18n::Tr(L"Drag or scroll to tune | live preview"), -1, &fSmall,
                 Gdiplus::RectF(Sf(460.0f), Sf(15.0f), Sf(262.0f), Sf(18.0f)), &sfRight, &brMuted);
 
-            drawCardShell(190, 44,  532, 198, fc::i18n::Tr(L"Size & trail"));
-            drawCardShell(190, 250, 532, 198, fc::i18n::Tr(L"Morph & response"));
-            drawCardShell(190, 456, 532, 150, fc::i18n::Tr(L"Interactions & physics"));
+            drawCardShell(190, 42,  532, 210, fc::i18n::Tr(L"Size & trail"));
+            drawCardShell(190, 260, 532, 184, fc::i18n::Tr(L"Morph & response"));
+            drawCardShell(190, 452, 532, 154, fc::i18n::Tr(L"Interactions & physics"));
         } else {
             drawText(fc::i18n::Tr(L"Engine & system integration"), -1, &fPageTitle,
                 Gdiplus::RectF(Sf(190.0f), Sf(12.0f), Sf(260.0f), Sf(24.0f)), &sfLeft, &brPrimary);
@@ -1466,19 +1481,28 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
             }
 
             case HitKind::ColorSwatch: {
+                const bool isGradSwatch = (item.id == 2);
+                const bool gradOn = isGradSwatch && !currentCfg_.customGlowColor2Hex.empty();
                 Gdiplus::SolidBrush bg(isHover ? pal.tileHover : pal.tileBg);
-                Gdiplus::Pen bd(isHover ? pal.accentBorder : pal.tileBorder, 1.0f);
+                Gdiplus::Pen bd(gradOn ? pal.accentBorder : (isHover ? pal.accentBorder : pal.tileBorder), 1.0f);
                 FillRoundRect(g, bg, x, y, w, h, Sf(8.0f));
                 DrawRoundRect(g, bd, x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, Sf(8.0f));
 
-                const wchar_t* tag = (item.id == 0) ? fc::i18n::Tr(L"Pointer") : (item.id == 1 ? fc::i18n::Tr(L"Glow") : fc::i18n::Tr(L"Trail"));
+                const wchar_t* tag = (item.id == 0) ? fc::i18n::Tr(L"Pointer")
+                                   : (item.id == 1) ? fc::i18n::Tr(L"Glow")
+                                   : (item.id == 2) ? fc::i18n::Tr(L"Glow 2")
+                                                    : fc::i18n::Tr(L"Trail");
                 std::string hexStr = (item.id == 0) ? currentCfg_.customColorHex
-                                   : (item.id == 1 ? currentCfg_.customAccentHex : currentCfg_.customTrailHex);
+                                   : (item.id == 1) ? currentCfg_.customAccentHex
+                                   : (item.id == 2) ? currentCfg_.customGlowColor2Hex
+                                                    : currentCfg_.customTrailHex;
                 COLORREF cr = RGB(220, 228, 240);
                 if (item.id == 0) {
                     cr = ConfigManager::ParseHexToColorRef(hexStr, RGB(227, 232, 242));
                 } else if (item.id == 1) {
                     cr = ConfigManager::ParseHexToColorRef(hexStr, RGB(71, 163, 250));
+                } else if (item.id == 2) {
+                    cr = ConfigManager::ParseHexToColorRef(hexStr, RGB(168, 85, 247));
                 } else {
                     if (hexStr.empty()) {
                         cr = RGB(
@@ -1491,19 +1515,52 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
                     }
                 }
 
-                float d = Sf(16.0f);
+                float d = Sf(18.0f);
                 float sx = x + Sf(9.0f);
                 float sy = y + (h - d) * 0.5f;
-                Gdiplus::SolidBrush swBr(ColorRefToGp(cr));
-                Gdiplus::Pen swBd(Gdiplus::Color(150, 255, 255, 255), 1.0f);
-                g.FillEllipse(&swBr, sx, sy, d, d);
-                g.DrawEllipse(&swBd, sx, sy, d, d);
+                if (isGradSwatch && !gradOn) {
+                    Gdiplus::Pen dashBd(pal.textMuted, Sf(1.2f));
+                    dashBd.SetDashStyle(Gdiplus::DashStyleDash);
+                    g.DrawEllipse(&dashBd, sx, sy, d, d);
+                } else if (isGradSwatch && gradOn) {
+                    COLORREF cr1 = ConfigManager::ParseHexToColorRef(currentCfg_.customAccentHex, RGB(71, 163, 250));
+                    Gdiplus::LinearGradientBrush gradBr(
+                        Gdiplus::PointF(sx, sy),
+                        Gdiplus::PointF(sx + d, sy + d),
+                        ColorRefToGp(cr1),
+                        ColorRefToGp(cr));
+                    g.FillEllipse(&gradBr, sx, sy, d, d);
+                    Gdiplus::Pen swBd(Gdiplus::Color(160, 255, 255, 255), 1.0f);
+                    g.DrawEllipse(&swBd, sx, sy, d, d);
+                } else {
+                    Gdiplus::SolidBrush swBr(ColorRefToGp(cr));
+                    Gdiplus::Pen swBd(Gdiplus::Color(150, 255, 255, 255), 1.0f);
+                    g.FillEllipse(&swBr, sx, sy, d, d);
+                    g.DrawEllipse(&swBd, sx, sy, d, d);
+                }
 
-                drawText(tag, -1, &fBody,
-                    Gdiplus::RectF(x + Sf(32.0f), y, Sf(44.0f), h), &sfLeft, &brPrimary);
-                std::wstring wHex = Utf8ToWide(hexStr);
-                drawText(wHex.c_str(), -1, &fMono,
-                    Gdiplus::RectF(x + Sf(74.0f), y, w - Sf(84.0f), h), &sfRight, &brSecondary);
+                const float textX = x + Sf(33.0f);
+                const float topW = gradOn ? (w - Sf(54.0f)) : (w - Sf(40.0f));
+                drawText(tag, -1, &fSmall,
+                    Gdiplus::RectF(textX, y + Sf(4.0f), topW, Sf(17.0f)), &sfLeft, &brPrimary);
+                std::wstring valTxt = (isGradSwatch && !gradOn)
+                    ? std::wstring(fc::i18n::Tr(L"Off"))
+                    : Utf8ToWide(hexStr);
+                drawText(valTxt.c_str(), -1, (isGradSwatch && !gradOn) ? &fSmall : &fMono,
+                    Gdiplus::RectF(textX, y + Sf(21.0f), w - Sf(40.0f), Sf(16.0f)), &sfLeft,
+                    (isGradSwatch && !gradOn) ? &brMuted : &brSecondary);
+
+                if (gradOn) {
+                    // Subtle clear 'x' affordance in top-right corner of active Glow 2 swatch
+                    const float cx = x + w - Sf(11.0f);
+                    const float cy = y + Sf(11.0f);
+                    const float crx = Sf(3.0f);
+                    Gdiplus::Pen xPen(isHover ? pal.textPrimary : pal.textMuted, Sf(1.3f));
+                    xPen.SetStartCap(Gdiplus::LineCapRound);
+                    xPen.SetEndCap(Gdiplus::LineCapRound);
+                    g.DrawLine(&xPen, cx - crx, cy - crx, cx + crx, cy + crx);
+                    g.DrawLine(&xPen, cx + crx, cy - crx, cx - crx, cy + crx);
+                }
                 break;
             }
 
@@ -1718,6 +1775,10 @@ void SettingsUI::PickColor(int swatchIdx) {
         initial = ConfigManager::ParseHexToColorRef(currentCfg_.customColorHex, RGB(227, 232, 242));
     } else if (swatchIdx == 1) {
         initial = ConfigManager::ParseHexToColorRef(currentCfg_.customAccentHex, RGB(71, 163, 250));
+    } else if (swatchIdx == 2) {
+        initial = currentCfg_.customGlowColor2Hex.empty()
+            ? RGB(244, 114, 182)
+            : ConfigManager::ParseHexToColorRef(currentCfg_.customGlowColor2Hex, RGB(244, 114, 182));
     } else {
         ThemeColors t = currentCfg_.ResolveTheme();
         COLORREF fallback = RGB(
@@ -1740,6 +1801,7 @@ void SettingsUI::PickColor(int swatchIdx) {
     std::string hex = ConfigManager::ColorRefToHex(cc.rgbResult);
     if (swatchIdx == 0) currentCfg_.customColorHex = hex;
     else if (swatchIdx == 1) currentCfg_.customAccentHex = hex;
+    else if (swatchIdx == 2) currentCfg_.customGlowColor2Hex = hex;
     else currentCfg_.customTrailHex = hex;
 
     NotifyConfigChanged(true, true);
@@ -2124,6 +2186,11 @@ LRESULT SettingsUI::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 activeSliderId_ = item.id;
                 SetCapture(hwnd);
                 UpdateSliderFromX(activeSliderId_, x, false);
+            } else if (item.kind == HitKind::ColorSwatch && item.id == 2 &&
+                       !currentCfg_.customGlowColor2Hex.empty() &&
+                       x >= item.rect.right - S(22) && y <= item.rect.top + S(20)) {
+                currentCfg_.customGlowColor2Hex.clear();
+                NotifyConfigChanged(true, true);
             } else {
                 pressedIndex_ = hoverIndex_;
                 HandleClick(item);
@@ -2131,6 +2198,20 @@ LRESULT SettingsUI::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         } else if (capturingHotkeyId_ >= 0) {
             capturingHotkeyId_ = -1;
             RequestRepaint();
+        }
+        return 0;
+    }
+
+    case WM_RBUTTONUP: {
+        int x = static_cast<short>(LOWORD(lParam));
+        int y = static_cast<short>(HIWORD(lParam));
+        UpdateHover(x, y);
+        if (hoverIndex_ >= 0) {
+            const HitItem& item = hitItems_[static_cast<size_t>(hoverIndex_)];
+            if (item.kind == HitKind::ColorSwatch && item.id == 2 && !currentCfg_.customGlowColor2Hex.empty()) {
+                currentCfg_.customGlowColor2Hex.clear();
+                NotifyConfigChanged(true, true);
+            }
         }
         return 0;
     }

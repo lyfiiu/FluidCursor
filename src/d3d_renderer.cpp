@@ -874,13 +874,15 @@ std::vector<RECT> D3DRenderer::ComputeDisjointOverlayTiles(
     const float rHead = (cfg.trailWidth * 0.5f * widthMult) * dpi;
     const float aaTrail = std::max(0.85f, 0.95f * dpi);
     const int trailStyle = static_cast<int>(cfg.trailStyle);
+    const float glowWidth = std::clamp(cfg.glowWidth, 0.30f, 3.00f);
     const float glowScale = (trailStyle == 1) ? 2.15f : ((trailStyle == 4) ? 2.35f : ((trailStyle == 3) ? 0.85f : 1.35f));
-    const float glowRadius = std::max(3.6f * dpi, rHead * glowScale);
+    const float glowRadius = std::max(3.6f * dpi, rHead * glowScale) * glowWidth;
     const float fluidPad = (trailStyle == 4) ? (rHead * 0.45f) : 0.0f;
 
     if (showArrow || cfg.breathingEffect) {
         const float breathPad = cfg.breathingEffect ? (12.0f * dpi) : 0.0f;
-        const float maxCursorR = cursorSize * 1.55f + 10.0f * dpi + breathPad + 2.0f;
+        const float glowPad = std::max(0.0f, glowWidth - 1.0f) * 6.5f * dpi;
+        const float maxCursorR = cursorSize * 1.55f + 10.0f * dpi + breathPad + glowPad + 2.0f;
         addBox(snap.headX - maxCursorR, snap.headY - maxCursorR,
                snap.headX + maxCursorR, snap.headY + maxCursorR);
     }
@@ -1214,6 +1216,7 @@ bool D3DRenderer::RenderFrame(
             staticCache_.arrowSize == cfg.arrowSize &&
             staticCache_.arrowOpacity == cfg.arrowOpacity &&
             staticCache_.glowStrength == cfg.glowStrength &&
+            staticCache_.glowWidth == cfg.glowWidth &&
             staticCache_.dpiScale == snap.dpiScale &&
             staticCache_.clickScale == snap.clickScale &&
             staticCache_.arrowAngle == snap.arrowAngle &&
@@ -1223,6 +1226,7 @@ bool D3DRenderer::RenderFrame(
             staticCache_.relHeadY == relHeadY &&
             staticCache_.customColorHex == cfg.customColorHex &&
             staticCache_.customAccentHex == cfg.customAccentHex &&
+            staticCache_.customGlowColor2Hex == cfg.customGlowColor2Hex &&
             staticCache_.customTrailHex == cfg.customTrailHex) {
             POINT ptDst{ x0, y0 };
             SIZE sz{ w, h };
@@ -1268,6 +1272,7 @@ bool D3DRenderer::RenderFrame(
             staticCache_.arrowSize = cfg.arrowSize;
             staticCache_.arrowOpacity = cfg.arrowOpacity;
             staticCache_.glowStrength = cfg.glowStrength;
+            staticCache_.glowWidth = cfg.glowWidth;
             staticCache_.dpiScale = snap.dpiScale;
             staticCache_.clickScale = snap.clickScale;
             staticCache_.arrowAngle = snap.arrowAngle;
@@ -1277,6 +1282,7 @@ bool D3DRenderer::RenderFrame(
             staticCache_.relHeadY = relHeadY;
             staticCache_.customColorHex = cfg.customColorHex;
             staticCache_.customAccentHex = cfg.customAccentHex;
+            staticCache_.customGlowColor2Hex = cfg.customGlowColor2Hex;
             staticCache_.customTrailHex = cfg.customTrailHex;
         } else {
             staticCache_.valid = false;

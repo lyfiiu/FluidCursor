@@ -1078,8 +1078,10 @@ const ThemeColors& SdfRasterizer::ResolveThemeCached(const AppConfig& cfg) {
         cachedThemeKey_.trailStyle = cfg.trailStyle;
         cachedThemeKey_.arrowOpacity = cfg.arrowOpacity;
         cachedThemeKey_.glowStrength = cfg.glowStrength;
+        cachedThemeKey_.glowWidth = cfg.glowWidth;
         cachedThemeKey_.customColorHex = cfg.customColorHex;
         cachedThemeKey_.customAccentHex = cfg.customAccentHex;
+        cachedThemeKey_.customGlowColor2Hex = cfg.customGlowColor2Hex;
         cachedThemeKey_.customTrailHex = cfg.customTrailHex;
         cachedTheme_ = cfg.ResolveTheme();
         hasCachedTheme_ = true;
@@ -1135,6 +1137,9 @@ void SdfRasterizer::RenderToBuffer(
     const Vec3 trailCoreRGB{ theme.trailCore.r, theme.trailCore.g, theme.trailCore.b };
     const Vec3 trailEdgeRGB{ theme.trailEdge.r, theme.trailEdge.g, theme.trailEdge.b };
     const float trailEdgeA = theme.trailEdge.a;
+    const float glowWidth = std::clamp(cfg.glowWidth, 0.30f, 3.00f);
+    const bool hasGlowGrad = (theme.glowColor2.a > 0.5f);
+    const Vec3 glow2RGB{ theme.glowColor2.r, theme.glowColor2.g, theme.glowColor2.b };
 
     const float originX = target.originX;
     const float originY = target.originY;
@@ -1185,7 +1190,8 @@ void SdfRasterizer::RenderToBuffer(
         shapeBlend);
 
     const float breathMargin = (breathWave > 0.001f) ? (12.0f * dpi) : 0.0f;
-    const float maxCursorR = cursorSize * 1.55f + 10.0f * dpi + breathMargin;
+    const float glowExtraMargin = std::max(0.0f, glowWidth - 1.0f) * 6.5f * dpi;
+    const float maxCursorR = cursorSize * 1.55f + 10.0f * dpi + breathMargin + glowExtraMargin;
     const float maxCursorRSq = maxCursorR * maxCursorR;
     const float cursorPresenceBase = 1.0f - SmoothStep(0.08f, 0.85f + 0.14f * textFactor, morph);
     const float rimPresenceBase    = 1.0f - SmoothStep(0.04f, 0.62f + 0.32f * textFactor, morph);
@@ -1194,7 +1200,7 @@ void SdfRasterizer::RenderToBuffer(
 
     const float aaTrail = std::max(0.85f, 0.95f * dpi);
     const float glowScale = (trailStyle == 1) ? 2.15f : ((trailStyle == 4) ? 2.35f : ((trailStyle == 3) ? 0.85f : 1.35f));
-    const float glowRadius = std::max(3.6f * dpi, rHead * glowScale);
+    const float glowRadius = std::max(3.6f * dpi, rHead * glowScale) * glowWidth;
     const float invGlowHalf = 1.0f / std::max(glowRadius * (trailStyle == 2 ? 0.52f : 0.48f), 1.0f);
 
     float slashX = 0.0f, slashY = 0.0f, slashZ = 0.0f;
@@ -1433,7 +1439,8 @@ void SdfRasterizer::RenderToBuffer(
             frame.core = theme.trailCore;
             frame.edge = theme.trailEdge;
             frame.slash = {slashX, slashY, slashZ, 0};
-            frame.animation = { growMode ? 0.f : 1.f, breathWave, 0.f, 0.f };
+            frame.animation = { growMode ? 0.f : 1.f, breathWave, glowWidth, 0.f };
+            frame.glow2 = theme.glowColor2;
             for (int i = 0; i < trailCount; ++i) {
                 const auto& n = snap.trail[i];
                 frame.nodes[i] = {n.x - originX, n.y - originY, n.radius, n.alpha};
@@ -1449,14 +1456,18 @@ void SdfRasterizer::RenderToBuffer(
     const float slenderFactor = Lerp(ShapeSlenderWeight(prevShape, cursorStyle), ShapeSlenderWeight(currShape, cursorStyle), shapeBlend);
     const float highContrastBoost = SmoothStep(0.92f, 0.98f, arrowRimA);
     const float rimWidth = (Lerp(1.02f, 0.92f, slenderFactor) + 0.14f * highContrastBoost * (1.0f - 0.65f * slenderFactor)) * dpi;
-    const float outerExtend = (0.52f * slenderFactor + 0.24f * highContrastBoost) * dpi;
+    const float outerExtend = (0.52f * slenderFactor + 0.24f * highContrastBoost + std::max(0.0f, glowWidth - 1.0f) * 0.45f) * dpi;
+    const float glowAlphaBoost = Lerp(0.65f, 1.0f, Saturate((glowWidth - 0.30f) / 0.70f)) *
+                                 (1.0f + 0.55f * std::max(0.0f, glowWidth - 1.0f));
     const float haloBoost = (trailStyle == 1 || trailStyle == 4) ? (0.60f + glowBoost * 0.95f) : (0.38f + glowBoost * 0.85f);
-    const float haloAlphaScale = trailEdgeA * haloBoost + 0.32f * heat;
+    const float haloAlphaScale = (trailEdgeA * haloBoost + 0.32f * heat) * Lerp(1.0f, glowAlphaBoost, 0.55f);
     const float shadowBlur = 3.1f * dpi;
     const float invShadowHalf = 1.0f / std::max(shadowBlur * 0.55f, 1.0f);
-    const float auraR = (5.5f + 9.5f * breathWave) * dpi;
+    const float auraR = (5.5f * glowWidth + 9.5f * breathWave) * dpi;
     const float invAuraHalf = 1.0f / std::max(auraR * 0.45f, 1.0f);
+    const float baseAuraEdgeA = (glowWidth > 1.05f) ? std::max(trailEdgeA, 0.32f) : trailEdgeA;
     const Vec3 auraColorRGB = Lerp(trailEdgeRGB, trailCoreRGB, 0.48f * breathWave);
+    const float invCursorGlowGrad = 1.0f / std::max(cursorSize * 1.15f, 1.0f);
     const float sminJoinK = std::sin(morph * kPi) * rHead * 0.38f;
     const float invDpiSafe = 0.14f / std::max(dpi, 0.5f);
     const float invCursorGrad = 1.0f / std::max(cursorSize * 1.1f, 1.0f);
@@ -1524,6 +1535,7 @@ void SdfRasterizer::RenderToBuffer(
                     float trailCoreAlpha = 0.0f;
                     float crossTrail = 1.0f;
                     float trailGlowAlpha = 0.0f;
+                    float trailArcGrad = 0.0f;
                     float dTrailNear = 1e6f;
                     float trailNearAlpha = 0.0f;
                     float fluidPhase = 0.0f;
@@ -1560,7 +1572,13 @@ void SdfRasterizer::RenderToBuffer(
                                 if (dBead < glowRadius) {
                                     const float gExp = (dBead <= 0.0f) ? 1.0f : std::exp(-dBead * invGlowHalf);
                                     const float gCov = gExp * (1.0f - SmoothStep(0.0f, glowRadius, dBead));
-                                    trailGlowAlpha = std::max(trailGlowAlpha, gCov * ps.aa);
+                                    const float gVal = gCov * ps.aa;
+                                    if (gVal >= trailGlowAlpha) {
+                                        trailGlowAlpha = gVal;
+                                        if (hasGlowGrad) {
+                                            trailArcGrad = static_cast<float>(i) / std::max(static_cast<float>(itemCount - 1), 1.0f);
+                                        }
+                                    }
                                 }
                                 if (i < 3 && dBead < dTrailNear) {
                                     dTrailNear = dBead;
@@ -1598,7 +1616,13 @@ void SdfRasterizer::RenderToBuffer(
                                 if (dSeg < glowRadius) {
                                     const float gExp = (dSeg <= 0.0f) ? 1.0f : std::exp(-dSeg * invGlowHalf);
                                     const float gCov = gExp * (1.0f - SmoothStep(0.0f, glowRadius, dSeg));
-                                    trailGlowAlpha = std::max(trailGlowAlpha, gCov * aSeg);
+                                    const float gVal = gCov * aSeg;
+                                    if (gVal >= trailGlowAlpha) {
+                                        trailGlowAlpha = gVal;
+                                        if (hasGlowGrad) {
+                                            trailArcGrad = (static_cast<float>(i) + h) * invSeg;
+                                        }
+                                    }
                                 }
                                 if (i < 5 && dSeg < dTrailNear) {
                                     dTrailNear = dSeg;
@@ -1641,6 +1665,11 @@ void SdfRasterizer::RenderToBuffer(
 
                     Vec3 dynamicTrailCore = trailCoreRGB;
                     Vec3 dynamicTrailEdge = trailEdgeRGB;
+                    if (hasGlowGrad && (trailGlowAlpha > 0.0005f || trailCoreAlpha > 0.0005f)) {
+                        const float gMix = Saturate(trailArcGrad);
+                        dynamicTrailEdge = Lerp(dynamicTrailEdge, glow2RGB, gMix);
+                        dynamicTrailCore = Lerp(dynamicTrailCore, Lerp(trailCoreRGB, glow2RGB, 0.42f), gMix * 0.52f);
+                    }
                     if (trailStyle == 4 && (trailGlowAlpha > 0.0005f || trailCoreAlpha > 0.0005f)) {
                         Vec3 irid{
                             0.56f + 0.44f * std::cos(fluidPhase),
@@ -1666,6 +1695,9 @@ void SdfRasterizer::RenderToBuffer(
                     }
 
                     // Layer B: Soft drop shadow + breathing / micro-aura under resting cursor
+                    const float cursorGlowGradT = (hasGlowGrad && nearHead)
+                        ? Saturate(0.5f + (rel.x * 0.65f + rel.y * 0.76f) * invCursorGlowGrad)
+                        : 0.0f;
                     if (nearHead && cursorPresence > 0.005f) {
                         const float outsideMask = showArrow
                             ? 1.0f
@@ -1677,8 +1709,11 @@ void SdfRasterizer::RenderToBuffer(
                             const float shadowMult = useBackdropInvert ? 0.42f : 1.0f;
                             const float sA = shadowCov * arrowShadowA * cursorPresence * shadowMult;
                             if (sA > 0.0005f) {
+                                const Vec3 shadowCol = hasGlowGrad
+                                    ? Lerp(arrowShadowRGB, glow2RGB * 0.55f, cursorGlowGradT * 0.65f)
+                                    : arrowShadowRGB;
                                 const float invS = 1.0f - sA;
-                                outRGB = arrowShadowRGB * sA + outRGB * invS;
+                                outRGB = shadowCol * sA + outRGB * invS;
                                 outA = sA + outA * invS;
                             }
                         }
@@ -1688,11 +1723,16 @@ void SdfRasterizer::RenderToBuffer(
                         if ((showArrow || breathWave > 0.005f) && (auraFade > 0.01f || breathAuraBase > 0.005f) && dFused < auraR) {
                             const float aExp = (dFused <= 0.0f) ? 1.0f : std::exp(-dFused * invAuraHalf);
                             const float auraCov = aExp * (1.0f - SmoothStep(0.0f, auraR, dFused));
-                            const float baseAuraA = (showArrow && !useBackdropInvert) ? (trailEdgeA * auraFade * 0.42f) : 0.0f;
+                            const float baseAuraA = (showArrow && !useBackdropInvert)
+                                ? Saturate(baseAuraEdgeA * auraFade * 0.42f * glowAlphaBoost)
+                                : 0.0f;
                             const float aA = Saturate(auraCov * (baseAuraA + breathAuraBase) * outsideMask);
                             if (aA > 0.0005f) {
+                                const Vec3 auraCol = hasGlowGrad
+                                    ? Lerp(auraColorRGB, glow2RGB, cursorGlowGradT)
+                                    : auraColorRGB;
                                 const float invAu = 1.0f - aA;
-                                outRGB = auraColorRGB * aA + outRGB * invAu;
+                                outRGB = auraCol * aA + outRGB * invAu;
                                 outA = aA + outA * invAu;
                             }
                         }
@@ -1843,8 +1883,11 @@ void SdfRasterizer::RenderToBuffer(
                                                   (1.0f - SmoothStep(-aaCursor * 0.25f, aaCursor * 0.72f + outerExtend, dCursor));
                             const float rimA = rimMask * arrowRimA * rimPresence;
                             if (rimA > 0.0005f) {
+                                const Vec3 rimCol = hasGlowGrad
+                                    ? Lerp(arrowRimRGB, glow2RGB, cursorGlowGradT)
+                                    : arrowRimRGB;
                                 const float invR = 1.0f - rimA;
-                                outRGB = arrowRimRGB * rimA + outRGB * invR;
+                                outRGB = rimCol * rimA + outRGB * invR;
                                 outA = rimA + outA * invR;
                             }
                         }

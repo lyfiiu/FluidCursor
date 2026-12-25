@@ -220,5 +220,9 @@
   "Hotkey conflict: already used by another app (click to change)": "Conflit : déjà utilisé par une autre application (cliquer pour modifier)",
   ").\n\nDownload and install now (your config.json will be preserved)?\nClick No to open GitHub Releases instead.": ").\n\nTélécharger et installer maintenant (votre config.json sera conservé) ?\nCliquez sur Non pour ouvrir GitHub Releases.",
   "Update downloaded and verified. Restart FluidCursor now to apply?": "Mise à jour téléchargée et vérifiée. Redémarrer FluidCursor maintenant ?",
-  "Update download or verification failed. Open GitHub Releases in your browser instead?": "Échec du téléchargement ou de la vérification. Ouvrir GitHub Releases dans le navigateur ?"
+  "Update download or verification failed. Open GitHub Releases in your browser instead?": "Échec du téléchargement ou de la vérification. Ouvrir GitHub Releases dans le navigateur ?",
+  "Glow width": "Largeur du halo",
+  "Glow 2": "Halo 2",
+  "Choose second glow color for gradient (right-click to clear)": "Choisir une seconde couleur de halo pour le dégradé (clic droit pour effacer)",
+  "Adjust cursor and trail outer glow thickness": "Ajuster l'épaisseur du halo lumineux du pointeur et de la traînée"
 }

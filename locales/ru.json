@@ -220,5 +220,9 @@
   "Hotkey conflict: already used by another app (click to change)": "Конфликт: занято другим приложением (нажмите для смены)",
   ").\n\nDownload and install now (your config.json will be preserved)?\nClick No to open GitHub Releases instead.": ").\n\nСкачать и установить сейчас (config.json будет сохранён)?\nНажмите «Нет», чтобы открыть GitHub Releases.",
   "Update downloaded and verified. Restart FluidCursor now to apply?": "Обновление скачано и проверено. Перезапустить FluidCursor сейчас?",
-  "Update download or verification failed. Open GitHub Releases in your browser instead?": "Не удалось скачать или проверить обновление. Открыть GitHub Releases в браузере?"
+  "Update download or verification failed. Open GitHub Releases in your browser instead?": "Не удалось скачать или проверить обновление. Открыть GitHub Releases в браузере?",
+  "Glow width": "Ширина свечения",
+  "Glow 2": "Свечение 2",
+  "Choose second glow color for gradient (right-click to clear)": "Выберите второй цвет свечения для градиента (ПКМ для сброса)",
+  "Adjust cursor and trail outer glow thickness": "Настроить толщину внешнего свечения указателя и шлейфа"
 }

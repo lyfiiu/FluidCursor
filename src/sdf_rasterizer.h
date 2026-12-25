@@ -64,8 +64,10 @@ private:
         TrailStyle trailStyle = TrailStyle::Comet;
         float arrowOpacity = -1.0f;
         float glowStrength = -1.0f;
+        float glowWidth = -1.0f;
         std::string customColorHex;
         std::string customAccentHex;
+        std::string customGlowColor2Hex;
         std::string customTrailHex;
 
         bool Matches(const AppConfig& cfg) const {
@@ -73,8 +75,10 @@ private:
                    trailStyle == cfg.trailStyle &&
                    arrowOpacity == cfg.arrowOpacity &&
                    glowStrength == cfg.glowStrength &&
+                   glowWidth == cfg.glowWidth &&
                    customColorHex == cfg.customColorHex &&
                    customAccentHex == cfg.customAccentHex &&
+                   customGlowColor2Hex == cfg.customGlowColor2Hex &&
                    customTrailHex == cfg.customTrailHex;
         }
     };
