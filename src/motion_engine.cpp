@@ -279,6 +279,15 @@ void MotionEngine::BuildSmoothTrail(
     }
     if (splineLen < 2.5f * dpiScale) return;
 
+    if (!cfg.physicsMotionBlur) {
+        // The synthetic head has no age of its own. Fade its ribbon with the
+        // newest distinct surviving point before that point expires, and
+        // taper very short paths before the existing minimum-length cutoff.
+        const float remainingLife = SmoothStep(0.0f, 0.5f, pts[1].u);
+        const float remainingLength = SmoothStep(2.5f, 7.5f, splineLen / dpiScale);
+        trailVisibility *= remainingLife * remainingLength;
+    }
+
     const size_t nodeBudget = static_cast<size_t>(std::clamp(cfg.maxTrailNodes, 12, static_cast<int>(kMaxShaderTrailPoints)));
     float baseSpacing = 9.0f;
     if (cfg.trailStyle == TrailStyle::Beads) {
