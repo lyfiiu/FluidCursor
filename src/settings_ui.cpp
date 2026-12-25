@@ -1788,11 +1788,6 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
             DrawRoundRect(g, popupPen, popupX + m.border * 0.5f, popupY + m.border * 0.5f,
                           popupW - m.border, popupH - m.border, radius);
 
-            const float sepY = static_cast<float>(popup.top + m.pad + m.headerHeight + m.headerGap + m.rowHeight + m.rowGap);
-            Gdiplus::Pen sepPen(pal.railDivider, static_cast<float>(m.separatorHeight));
-            g.DrawLine(&sepPen, popupX + m.pad + m.labelInset, sepY,
-                       popupX + popupW - m.pad - m.labelInset, sepY);
-
             const int contentTop = popup.top + m.pad + m.headerHeight + m.headerGap;
             const int contentHeight = LanguagePopupViewportHeight(options, W, H, anchor, m) + m.listStep;
             Gdiplus::GraphicsState clipped = g.Save();
@@ -1809,31 +1804,20 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
                 const float rowY = static_cast<float>(ir.top);
                 const float rowW = static_cast<float>(ir.right - ir.left);
                 const float rowH = static_cast<float>(ir.bottom - ir.top);
-                if (selected || focused) {
-                    // Focus is a quieter inset border, drawn before the
-                    // persistent selected fill/border/checkmark, never after.
-                    Gdiplus::SolidBrush rowBr(focused ? pal.tileBg : pal.accentSoft);
-                    FillRoundRect(g, rowBr, rowX, rowY, rowW, rowH, Sf(6.0f));
-                    Gdiplus::Pen rowPen(focused ? pal.tileBorder : pal.accentBorder, static_cast<float>(m.border));
-                    DrawRoundRect(g, rowPen, rowX + m.border * 0.5f, rowY + m.border * 0.5f,
-                                  rowW - m.border, rowH - m.border, Sf(6.0f));
-                    if (selected && focused) {
-                        const int inset = m.border + m.margin;
-                        Gdiplus::Pen focusPen(pal.accentBorder, Sf(1.0f));
-                        DrawRoundRect(g, focusPen, rowX + inset + Sf(0.5f), rowY + inset + Sf(0.5f),
-                                      rowW - 2 * inset - Sf(1.0f), rowH - 2 * inset - Sf(1.0f), Sf(5.0f));
-                    }
-                }
                 if (selected) {
-                    // Repaint the selected shell after an inset focus ring;
-                    // neither hover nor keyboard focus can replace this badge.
-                    Gdiplus::SolidBrush rowBr(pal.accentSoft);
+                    Gdiplus::SolidBrush rowBr(pal.tileHover);
                     FillRoundRect(g, rowBr, rowX, rowY, rowW, rowH, Sf(6.0f));
-                    Gdiplus::Pen rowPen(pal.accentBorder, static_cast<float>(m.border));
-                    DrawRoundRect(g, rowPen, rowX + m.border * 0.5f, rowY + m.border * 0.5f,
-                                  rowW - m.border, rowH - m.border, Sf(6.0f));
+                    Gdiplus::Pen rowPen(pal.accentBorder, Sf(1.6f));
+                    DrawRoundRect(g, rowPen, rowX + Sf(0.8f), rowY + Sf(0.8f),
+                                  rowW - Sf(1.6f), rowH - Sf(1.6f), Sf(6.0f));
+                } else if (focused) {
+                    Gdiplus::SolidBrush rowBr(pal.tileBg);
+                    FillRoundRect(g, rowBr, rowX, rowY, rowW, rowH, Sf(6.0f));
+                    Gdiplus::Pen rowPen(pal.tileBorder, Sf(1.0f));
+                    DrawRoundRect(g, rowPen, rowX + Sf(0.5f), rowY + Sf(0.5f),
+                                  rowW - Sf(1.0f), rowH - Sf(1.0f), Sf(6.0f));
                 }
-                Gdiplus::SolidBrush textBr(selected ? pal.textPrimary : (focused ? pal.textPrimary : pal.textSecondary));
+                Gdiplus::SolidBrush textBr(selected ? pal.accent : (focused ? pal.textPrimary : pal.textSecondary));
                 const float textW = rowW - m.labelInset - m.margin - m.border;
                 const float textY = rowY + m.rowGap * 0.5f;
                 const float textH = rowH - m.rowGap;
@@ -1873,9 +1857,16 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
                     g.DrawString(options[i].label.c_str(), count, &candidate, labelRect, &fitted, &textBr);
                 }
                 if (selected) {
-                    drawText(L"\u2713", -1, &fBodyBold,
-                        Gdiplus::RectF(rowX + rowW - m.margin - m.border - m.checkWidth, rowY + m.rowGap * 0.5f,
-                                       static_cast<float>(m.checkWidth), rowH - m.rowGap), &sfCenter, &brAccent);
+                    const float checkX = rowX + rowW - m.margin - m.border - m.checkWidth;
+                    const float checkMidY = rowY + rowH * 0.5f;
+                    Gdiplus::PointF check[] = {
+                        { checkX + Sf(3.0f), checkMidY },
+                        { checkX + Sf(6.5f), checkMidY + Sf(3.5f) },
+                        { checkX + Sf(12.5f), checkMidY - Sf(4.0f) }
+                    };
+                    Gdiplus::Pen checkPen(pal.accent, Sf(1.8f));
+                    checkPen.SetLineCap(Gdiplus::LineCapRound, Gdiplus::LineCapRound, Gdiplus::DashCapRound);
+                    g.DrawLines(&checkPen, check, 3);
                 }
             }
             g.Restore(clipped);
@@ -2600,7 +2591,7 @@ LRESULT SettingsUI::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
         if (msg == WM_SETCURSOR) {
-            SetCursor(LoadCursorW(nullptr, (LOWORD(lParam) == HTCLIENT && hoverIndex_ < 0 && languagePopupHover_ >= 0) ? IDC_HAND : IDC_ARROW));
+            SetCursor(LoadCursorW(nullptr, (LOWORD(lParam) == HTCLIENT && languagePopupHover_ >= 0) ? IDC_HAND : IDC_ARROW));
             return TRUE;
         }
         RECT client{};
@@ -2629,29 +2620,6 @@ LRESULT SettingsUI::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         const int found = PopupHitRow(options, client.right, client.bottom, anchor, m, popup, languagePopupScroll_, pt);
         const bool overPopup = PtInRect(&popup, pt) != FALSE;
         if (msg == WM_MOUSEMOVE) {
-            POINT screen{};
-            if (GetCursorPos(&screen)) {
-                POINT cursorClient = screen;
-                if (ScreenToClient(hwnd, &cursorClient) && !PtInRect(&client, cursorClient)) pt = cursorClient;
-                if (WindowFromPoint(screen) == hwnd) {
-                    if (languagePopupHover_ != -1) {
-                        languagePopupHover_ = -1;
-                        SetCursor(LoadCursorW(nullptr, IDC_ARROW));
-                        RequestRepaint();
-                    }
-                    return 0;
-                }
-                for (HWND ancestor = GetParent(hwnd); ancestor; ancestor = GetParent(ancestor)) {
-                    if (WindowFromPoint(screen) == ancestor) {
-                        if (languagePopupHover_ != -1) {
-                            languagePopupHover_ = -1;
-                            SetCursor(LoadCursorW(nullptr, IDC_ARROW));
-                            RequestRepaint();
-                        }
-                        return 0;
-                    }
-                }
-            }
             if (!trackingMouse_) {
                 TRACKMOUSEEVENT tme{ sizeof(tme), TME_LEAVE, hwnd, 0 };
                 TrackMouseEvent(&tme);
