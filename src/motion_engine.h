@@ -172,6 +172,8 @@ private:
     float smoothFrameDispDip_ = 0.0f;
     float morph_ = 0.0f;
     float trailVis_ = 0.0f;
+    double trailReleaseStartSec_ = -1.0;
+    float trailReleaseFrom_ = 0.0f;
 
     float moveDirX_ = -0.43837f;
     float moveDirY_ = -0.89879f;
