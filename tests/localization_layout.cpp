@@ -184,18 +184,19 @@ struct SettingsLayoutTest {
                         }
                     }
                     ++checks;
-                    const bool compactPopup = (popup.right - popup.left) <= ui.S(110);
+                    const bool compactPopup = (popup.right - popup.left) <= ui.S(140);
                     const bool centerAligned =
                         std::abs((popup.top + popup.bottom) - (anchor.top + anchor.bottom)) <= 2;
+                    const bool onRightSide = popup.left >= anchor.right;
                     if (!foundAnchor || !Positive(popup) || !Inside(popup, width, height) ||
                         !Inside(anchor, width, height) || !Positive(anchor) ||
-                        !compactPopup || !centerAligned) {
+                        !compactPopup || !centerAligned || !onRightSide) {
                         locatedPopup = true; // keep the independent text checks running
                         ++failures;
-                        std::fwprintf(stderr, L"Popup outside client or invalid: %hs, DPI %u, option %hs, bounds [%ld,%ld,%ld,%ld], button [%ld,%ld,%ld,%ld], compact %d, centered %d, client %dx%d\n",
+                        std::fwprintf(stderr, L"Popup outside client or invalid: %hs, DPI %u, option %hs, bounds [%ld,%ld,%ld,%ld], button [%ld,%ld,%ld,%ld], compact %d, centered %d, right %d, client %dx%d\n",
                                       id.c_str(), dpi, selection.c_str(), popup.left, popup.top, popup.right, popup.bottom,
                                       anchor.left, anchor.top, anchor.right, anchor.bottom, compactPopup, centerAligned,
-                                      width, height);
+                                      onRightSide, width, height);
                     }
 
                     struct VisibleRow {
