@@ -88,6 +88,8 @@ void MotionEngine::Reset(float x, float y, double nowSec, float dpiScale, Cursor
     smoothFrameDispDip_ = 0.0f;
     morph_ = 0.0f;
     trailVis_ = 0.0f;
+    trailReleaseStartSec_ = -1.0;
+    trailReleaseFrom_ = 0.0f;
     renderAngle_ = kRestAngleRad;
     moveAngle_ = kRestAngleRad;
     curveSpinSmooth_ = 0.0f;
@@ -276,6 +278,15 @@ void MotionEngine::BuildSmoothTrail(
         splineLen = maxTrailLenPx;
     }
     if (splineLen < 2.5f * dpiScale) return;
+
+    if (!cfg.physicsMotionBlur) {
+        // The synthetic head has no age of its own. Fade its ribbon with the
+        // newest distinct surviving point before that point expires, and
+        // taper very short paths before the existing minimum-length cutoff.
+        const float remainingLife = SmoothStep(0.0f, 0.5f, pts[1].u);
+        const float remainingLength = SmoothStep(2.5f, 7.5f, splineLen / dpiScale);
+        trailVisibility *= remainingLife * remainingLength;
+    }
 
     const size_t nodeBudget = static_cast<size_t>(std::clamp(cfg.maxTrailNodes, 12, static_cast<int>(kMaxShaderTrailPoints)));
     float baseSpacing = 9.0f;
@@ -672,14 +683,33 @@ void MotionEngine::StepInto(
         wasMorphedHigh_ = false;
     }
 
-    // Strictly suppress any trail before motion exceeds start threshold (or when enableTrail is off)
+    // Classic ribbons use their own duration envelope, not cursor recovery.
+    // The existing path ages independently; no new interpolation or geometry.
     float trailTarget = cfg.enableTrail
-        ? (cfg.physicsMotionBlur ? SmoothStep(0.03f, 0.32f, morph_) : SmoothStep(0.06f, 0.42f, morph_))
+        ? (cfg.physicsMotionBlur ? SmoothStep(0.03f, 0.32f, morph_) : SmoothStep(0.06f, 0.42f, targetMorph))
         : 0.0f;
-    float trailTau = (trailTarget > trailVis_) ? 0.018f : std::min(0.050f, cfg.morphOutMs * 0.00050f);
-    trailVis_ += (trailTarget - trailVis_) * (1.0f - std::exp(-dt / std::max(trailTau, 0.008f)));
-    if (morph_ <= 0.02f && targetMorph == 0.0f) {
-        trailVis_ *= std::exp(-dt / 0.014f);
+    if (cfg.physicsMotionBlur || !cfg.enableTrail) {
+        // Preserve the short physical shutter response and explicit disable.
+        trailReleaseStartSec_ = -1.0;
+        float trailTau = (trailTarget > trailVis_) ? 0.018f : std::min(0.050f, cfg.morphOutMs * 0.00050f);
+        trailVis_ += (trailTarget - trailVis_) * (1.0f - std::exp(-dt / std::max(trailTau, 0.008f)));
+        if (morph_ <= 0.02f && targetMorph == 0.0f) {
+            trailVis_ *= std::exp(-dt / 0.014f);
+        }
+    } else if (trailTarget >= trailVis_) {
+        // Renewed movement smoothly rejoins the existing trail.
+        trailReleaseStartSec_ = -1.0;
+        trailVis_ += (trailTarget - trailVis_) * (1.0f - std::exp(-dt / 0.018f));
+    } else {
+        if (trailReleaseStartSec_ < 0.0) {
+            trailReleaseStartSec_ = nowSec;
+            trailReleaseFrom_ = trailVis_;
+        }
+        const float durationSec = std::max(0.001f, cfg.trailDurationMs * 0.001f);
+        const float progress = static_cast<float>((nowSec - trailReleaseStartSec_) / durationSec);
+        const float released = trailReleaseFrom_ * (1.0f - SmoothStep(0.0f, 1.0f, progress));
+        trailVis_ = std::max(trailTarget, std::min(trailVis_, released));
+        if (trailTarget >= released) trailReleaseStartSec_ = -1.0;
     }
     if (trailVis_ < 0.003f && trailTarget == 0.0f) {
         trailVis_ = 0.0f;
