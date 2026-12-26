@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <string_view>
 
 namespace fc {
 
@@ -28,6 +29,20 @@ constexpr CursorVisibilityAction DecideCursorVisibility(
     }
     return wantHideSystemCursors ? CursorVisibilityAction::HideAndDetect
                                  : CursorVisibilityAction::RestoreAndTrail;
+}
+
+// Shell-owned full-screen surfaces are not full-screen applications. In
+// particular, the Windows 11 Start / Task View surface is hosted by
+// explorer.exe in a captionless MultitaskingViewFrame window. Treating it as
+// a full-screen game would make pauseInFullscreen restore native cursors over
+// the whole desktop whenever the Start menu is opened above a game.
+constexpr bool IsShellUiWindowClass(std::wstring_view className) noexcept {
+    return className == L"Progman" ||
+           className == L"WorkerW" ||
+           className == L"Shell_TrayWnd" ||
+           className == L"Shell_SecondaryTrayWnd" ||
+           className == L"MultitaskingViewFrame" ||
+           className == L"TaskSwitcherWnd";
 }
 
 // An app-owned cursor (such as Chromium's pan cursor) is hidden with a
