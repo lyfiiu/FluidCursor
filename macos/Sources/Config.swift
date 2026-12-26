@@ -197,25 +197,26 @@ private func jsonEscape(_ raw: String) -> String {
 }
 
 struct AppConfig: Codable {
-    var preset: ThemePreset = .skydive
+    // Aligned with Windows default style (Adaptive B/W invert + Skydive + minimal + spin)
+    var preset: ThemePreset = .invert
     var cursorStyle: CursorStyle = .skydive
-    var trailStyle: TrailStyle = .comet
-    var morphAnimation: MorphAnimStyle = .grow
+    var trailStyle: TrailStyle = .minimal
+    var morphAnimation: MorphAnimStyle = .spin
 
     var arrowSize: Float = 22.0
-    var trailWidth: Float = 11.0
-    var trailDurationMs: Float = 185.0
-    var trailOpacity: Float = 0.48
+    var trailWidth: Float = 16.0
+    var trailDurationMs: Float = 145.0
+    var trailOpacity: Float = 0.46
     var arrowOpacity: Float = 0.94
-    var morphStartSpeed: Float = 220.0
+    var morphStartSpeed: Float = 260.0
     var morphFullSpeed: Float = 1050.0
     var morphInMs: Float = 70.0
-    var morphOutMs: Float = 115.0
+    var morphOutMs: Float = 125.0
 
-    var hideSystemArrow: Bool = false
+    var hideSystemArrow: Bool = true
     var enableTrail: Bool = true
     var enableMorph: Bool = true
-    var realInvertCursor: Bool = false
+    var realInvertCursor: Bool = true
     var breathingEffect: Bool = false
     var pauseInFullscreen: Bool = true
     var clickPulse: Bool = true
@@ -224,23 +225,23 @@ struct AppConfig: Codable {
     var excludeFromCapture: Bool = false
     var enableHotkeys: Bool = true
 
-    var glowStrength: Float = 0.42
+    var glowStrength: Float = 0.14
     var glowWidth: Float = 1.0
     var edgeSharpness: Float = 0.5
-    var speedColors: Bool = true
+    var speedColors: Bool = false
     var speedTint: Float = 0.8
-    var slashEffect: Bool = true
+    var slashEffect: Bool = false
     var slashAmount: Float = 1.0
-    var sparkParticles: Bool = true
+    var sparkParticles: Bool = false
     var particleAmount: Float = 0.7
     var autoHideDelaySec: Float = 0.0
-    var maxTrailNodes: Int = 64
+    var maxTrailNodes: Int = 48
     var disabledProcesses: [String] = []
 
-    var customColor: String = "#F2FAFF"
-    var customAccent: String = "#47A3FA"
+    var customColor: String = "#1E222B"
+    var customAccent: String = "#FFFFFF"
     var customGlowColor2: String = ""
-    var customTrailColor: String = "#B8E3FF"
+    var customTrailColor: String = "#3D4454"
     var customSkinPath: String = ""
     var customSkinOffsetX: Float = 0.0
     var customSkinOffsetY: Float = 0.0

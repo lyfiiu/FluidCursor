@@ -71,6 +71,8 @@ enum FluidSelfTest {
         check(tailSnap.trail.count > 0, "trailDurationMs=400 保留拖尾", "trail=\(tailSnap.trail.count)")
 
         // 粒子火花：高速时生成，停下后清理干净
+        var sparkCfg = cfg
+        sparkCfg.sparkParticles = true
         let e4 = MotionEngine()
         e4.reset(x: 100, y: 300, now: 0)
         var t4 = 0.0
@@ -80,16 +82,16 @@ enum FluidSelfTest {
             t4 += 1.0 / 240.0
             x4 += 15
             e4.pushSample(x: x4, y: 300, now: t4)
-            let s = e4.step(now: t4, cfg: cfg, showArrow: true)
+            let s = e4.step(now: t4, cfg: sparkCfg, showArrow: true)
             maxSparks = Swift.max(maxSparks, s.particles.count)
         }
         check(maxSparks > 0, "高速生成火花粒子", "maxParticles=\(maxSparks)")
-        for _ in 0..<200 { t4 += 1.0 / 240.0; _ = e4.step(now: t4, cfg: cfg, showArrow: true) }
-        let afterSparks = e4.step(now: t4, cfg: cfg, showArrow: true)
+        for _ in 0..<200 { t4 += 1.0 / 240.0; _ = e4.step(now: t4, cfg: sparkCfg, showArrow: true) }
+        let afterSparks = e4.step(now: t4, cfg: sparkCfg, showArrow: true)
         check(afterSparks.particles.isEmpty, "粒子寿命到点清空", "particles=\(afterSparks.particles.count) idle=\(afterSparks.isIdle)")
 
         // particleAmount=0 时完全不生成粒子
-        var noParticleCfg = cfg
+        var noParticleCfg = sparkCfg
         noParticleCfg.particleAmount = 0
         let e5 = MotionEngine()
         e5.reset(x: 100, y: 400, now: 0)
@@ -105,6 +107,8 @@ enum FluidSelfTest {
         check(sparksOff == 0, "particleAmount=0 关闭粒子", "particles=\(sparksOff)")
 
         // 急停闪光：高速甩动后骤然停住应触发一次闪光，并自动结束
+        var flashCfg = cfg
+        flashCfg.slashEffect = true
         let e3 = MotionEngine()
         e3.reset(x: 100, y: 100, now: 0)
         var t3 = 0.0
@@ -113,17 +117,17 @@ enum FluidSelfTest {
             t3 += 1.0 / 240.0
             x3 += 16
             e3.pushSample(x: x3, y: 100, now: t3)
-            _ = e3.step(now: t3, cfg: cfg, showArrow: true)
+            _ = e3.step(now: t3, cfg: flashCfg, showArrow: true)
         }
         var flashSeen: Float = 0
         for _ in 0..<80 {
             t3 += 1.0 / 240.0
-            let s = e3.step(now: t3, cfg: cfg, showArrow: true)
+            let s = e3.step(now: t3, cfg: flashCfg, showArrow: true)
             flashSeen = Swift.max(flashSeen, s.flash)
         }
         check(flashSeen > 0, "急停闪光触发", "maxFlash=\(String(format: "%.2f", flashSeen))")
-        for _ in 0..<160 { t3 += 1.0 / 240.0; _ = e3.step(now: t3, cfg: cfg, showArrow: true) }
-        let afterFlash = e3.step(now: t3, cfg: cfg, showArrow: true)
+        for _ in 0..<160 { t3 += 1.0 / 240.0; _ = e3.step(now: t3, cfg: flashCfg, showArrow: true) }
+        let afterFlash = e3.step(now: t3, cfg: flashCfg, showArrow: true)
         check(afterFlash.flash == 0, "闪光自动结束", "flash=\(afterFlash.flash) idle=\(afterFlash.isIdle)")
 
         // 独立开关：关闭拖尾 / 关闭变形
@@ -196,6 +200,68 @@ enum FluidSelfTest {
             minOpacity = Swift.min(minOpacity, eHide.step(now: tH, cfg: hideCfg, showArrow: true).masterOpacity)
         }
         check(minOpacity < 0.05, "autoHideDelaySec 静止渐隐", "minOpacity=\(String(format: "%.3f", minOpacity))")
+
+        // 默认样式与 Windows 保持一致 (#64)
+        let defCfg = AppConfig()
+        check(defCfg.preset == .invert && defCfg.cursorStyle == .skydive &&
+              defCfg.trailStyle == .minimal && defCfg.morphAnimation == .spin &&
+              defCfg.realInvertCursor && defCfg.hideSystemArrow &&
+              defCfg.detectMatchingPreset() == .invert,
+              "默认样式与 Windows 对齐 (#64)",
+              "preset=\(defCfg.preset) style=\(defCfg.cursorStyle)/\(defCfg.trailStyle)/\(defCfg.morphAnimation) hide=\(defCfg.hideSystemArrow)")
+
+        // 系统光标长期反复重现补藏测试 (#63)：模拟 150 次切应用重置，验证不会在 32 次后停止补藏且 hide 计数始终平衡
+        do {
+            var fakeDisplays: [CGDirectDisplayID] = [101, 102]
+            var fakeVisible = true
+            var fakeHideCalls = 0
+            var fakeShowCalls = 0
+            var fakeNsBalance = 0
+            var fakeBgAssertCalls = 0
+            let fakeBackend = CursorHideBackend(
+                activeDisplays: { fakeDisplays },
+                isCursorVisible: { fakeVisible },
+                enableBackgroundCursorControl: {
+                    fakeBgAssertCalls += 1
+                    return true
+                },
+                hideDisplay: { _ in
+                    fakeHideCalls += 1
+                    fakeVisible = false
+                },
+                showDisplay: { _ in
+                    fakeShowCalls += 1
+                    fakeVisible = true
+                },
+                nsHide: { fakeNsBalance += 1 },
+                nsUnhide: { fakeNsBalance -= 1 }
+            )
+            let testHider = CursorHider(backend: fakeBackend)
+            testHider.hide(now: 1.0)
+            check(!fakeVisible && testHider.pendingHideTotal == 2 && fakeNsBalance == 1,
+                  "初始双屏隐藏平衡 (#63)",
+                  "visible=\(fakeVisible) pending=\(testHider.pendingHideTotal) ns=\(fakeNsBalance)")
+
+            var simTime = 1.0
+            for _ in 0..<150 {
+                // 模拟 WindowServer 切应用把原生光标重新显示出来
+                fakeVisible = true
+                simTime += 0.20
+                testHider.keepHidden(now: simTime)
+            }
+            check(!fakeVisible && testHider.rehideCount == 150 && testHider.pendingHideTotal == 2 &&
+                  fakeNsBalance == 1 && fakeBgAssertCalls >= 151,
+                  "150 次系统光标重现后持续稳定补藏 (#63)",
+                  "visible=\(fakeVisible) rehide=\(testHider.rehideCount) pending=\(testHider.pendingHideTotal) ns=\(fakeNsBalance)")
+
+            // 模拟拔掉副屏后恢复系统光标，计数依然完全归零
+            fakeDisplays = [101]
+            testHider.show()
+            check(fakeVisible && testHider.pendingHideTotal == 0 && fakeNsBalance == 0 &&
+                  fakeHideCalls == fakeShowCalls,
+                  "拔屏后恢复系统光标完全平衡 (#63)",
+                  "visible=\(fakeVisible) hides=\(fakeHideCalls) shows=\(fakeShowCalls) ns=\(fakeNsBalance)")
+        }
 
         // 预设联动与光晕渐变解析
         var presetCfg = AppConfig()

@@ -35,9 +35,9 @@ Native Swift + Metal port of [lyfiiu/FluidCursor](https://github.com/lyfiiu/Flui
 3. Click the menu bar cursor icon or press **`Ctrl + Opt + S`** to open the 3-tab Settings window (`外观与预设 / 手感微调 / 系统与行为`).
 4. Press **`Ctrl + Opt + M`** anytime to pause or resume effects.
 
-## Background Cursor Hiding Note
+## Default Style & Background Cursor Hiding
 
-By default `hideSystemArrow` is `false` (overlay mode: keeps the native macOS pointer and adds smooth GPU trails). Enabling **隐藏原生系统光标并自绘全部形态** sets `SetsCursorInBackground` on the CoreGraphics connection and hides the native pointer across all active displays so FluidCursor renders all SDF cursor styles and shapes itself. You can restore the native cursor anytime from the menu bar (**恢复系统光标（应急）**) or by quitting FluidCursor.
+FluidCursor for macOS ships with the same default visual preset as the Windows edition (**Adaptive B/W `invert` × Skydive Dart × Minimal Trail × Arc Return `spin`**, with `hideSystemArrow: true`). It sets `SetsCursorInBackground` on the SkyLight/CoreGraphics connection, hides the native pointer across active displays, and automatically re-hides with balanced hide counts whenever macOS resets cursor visibility across app switches, Spaces, or wake events. You can restore the native cursor anytime from the menu bar (**恢复系统光标（应急）**), switch to overlay-only mode in Settings, or quit FluidCursor.
 
 ## Build from Source
 

@@ -70,6 +70,7 @@ final class FluidCore: NSObject {
             guard let self = self else { return }
             self.overlay?.setExcludeFromCapture(cfg.excludeFromCapture)
             self.tap.setHotKeysEnabled(cfg.enableHotkeys)
+            self.syncCursorHiding()
             self.menu?.refresh()
             self.tuner?.syncIfVisible(cfg)
             if self.paused { self.setPaused(false) }
@@ -121,7 +122,40 @@ final class FluidCore: NSObject {
                                                object: nil, queue: .main) { [weak self] _ in
             guard let self = self else { return }
             self.overlay?.rebuildScreensIfNeeded(force: true)
-            if self.showArrow { self.hider.hide() }
+            self.scheduleCursorReassert()
+        }
+
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        let reassertNames: [NSNotification.Name] = [
+            NSWorkspace.didActivateApplicationNotification,
+            NSWorkspace.activeSpaceDidChangeNotification,
+            NSWorkspace.didWakeNotification
+        ]
+        for name in reassertNames {
+            wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.scheduleCursorReassert()
+            }
+        }
+    }
+
+    private func syncCursorHiding() {
+        if showArrow {
+            hider.reassertHidden(now: CACurrentMediaTime())
+        } else {
+            hider.show()
+        }
+    }
+
+    private func scheduleCursorReassert() {
+        guard showArrow else { return }
+        hider.reassertHidden(now: CACurrentMediaTime())
+        // Follow-up checks catch apps that asynchronously call NSCursor.set()/unhide()
+        // right after gaining focus or finishing a Space transition.
+        for delay in [0.09, 0.28] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self = self, self.showArrow else { return }
+                self.hider.keepHidden(now: CACurrentMediaTime())
+            }
         }
     }
 
@@ -235,6 +269,7 @@ final class FluidCore: NSObject {
         let active = (now - lastMoveTime) < 0.4 || !lastSnapshot.isIdle || config.breathingEffect
         lastActive = active
         if !active && (now - lastRenderTime) < 0.2 {
+            if showArrow { hider.pollHiddenWhileIdle(now: now) }
             return
         }
         renderFrame(now: now)
@@ -253,7 +288,7 @@ final class FluidCore: NSObject {
         if !overlay.isPresented { overlay.showWindows() }
         overlay.render()
         if showArrow {
-            hider.keepHidden()
+            hider.keepHidden(now: now)
         } else {
             hider.show()
         }
@@ -297,7 +332,7 @@ final class FluidCore: NSObject {
             lastPolled = pt
             engine.reset(x: Float(pt.x), y: Float(pt.y), now: CACurrentMediaTime())
             lastMoveTime = CACurrentMediaTime()
-            if showArrow { hider.hide() }
+            if showArrow { hider.reassertHidden(now: CACurrentMediaTime()) }
             ensureFrameTimer(1.0 / 120.0)
             renderFrame(now: CACurrentMediaTime())
         }
@@ -308,6 +343,7 @@ final class FluidCore: NSObject {
         store.save(c)
         overlay?.setExcludeFromCapture(c.excludeFromCapture)
         tap.setHotKeysEnabled(c.enableHotkeys)
+        syncCursorHiding()
         menu?.refresh()
     }
 
@@ -315,6 +351,7 @@ final class FluidCore: NSObject {
         store.setLive(c)
         overlay?.setExcludeFromCapture(c.excludeFromCapture)
         tap.setHotKeysEnabled(c.enableHotkeys)
+        syncCursorHiding()
         if paused { setPaused(false) }
     }
 
