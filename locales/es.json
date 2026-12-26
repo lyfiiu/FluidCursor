@@ -228,5 +228,7 @@
   "Skin offset X": "Desfase skin X",
   "Skin offset Y": "Desfase skin Y",
   "Shift custom PNG/skin click point horizontally": "Ajustar horizontalmente el punto de clic de una skin PNG/cursor",
-  "Shift custom PNG/skin click point vertically": "Ajustar verticalmente el punto de clic de una skin PNG/cursor"
+  "Shift custom PNG/skin click point vertically": "Ajustar verticalmente el punto de clic de una skin PNG/cursor",
+  "Disable system UI overlay": "Desactivar superposición de interfaz del sistema",
+  "The system UI overlay (UIAccess) is active.\n\nClick Yes to disable UIAccess and remove its locally trusted self-signed certificate (FluidCursor stays installed; uninstall anytime from Windows Settings > Apps).": "La superposición de interfaz del sistema (UIAccess) está activa.\n\nPulsa Sí para desactivar UIAccess y quitar su certificado autofirmado local (FluidCursor permanecerá instalado; puedes desinstalarlo en Configuración de Windows > Aplicaciones)."
 }

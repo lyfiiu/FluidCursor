@@ -55,7 +55,8 @@
 ## 快速上手
 
 1. 前往 [GitHub Releases](https://github.com/lyfiiu/FluidCursor/releases/latest) 下载对应平台安装包：
-   - **Windows 10/11 (x64)**：下载 `FluidCursor-win64-portable.zip` 解压后运行 `FluidCursor.exe`
+   - **Windows 10/11 (x64) 安装版（推荐）**：下载并运行 `FluidCursor-win64-setup.exe`，像标准桌面软件一样安装至 `Program Files\FluidCursor`，内置开始菜单快捷方式、可选系统界面覆盖（UIAccess）、支持在 Windows **设置 → 应用** 中标准卸载，且支持**点击「检查更新」自动下载校验并静默升级**（自动保留 `%APPDATA%\FluidCursor\config.json` 配置）。
+   - **Windows 10/11 (x64) 绿色便携版**：下载 `FluidCursor-win64-portable.zip` 解压后运行 `FluidCursor.exe`（同样支持应用内自动原地更新）。
    - **macOS 14+ (Apple Silicon & Intel 通用版)**：下载 `FluidCursor-macos-universal.zip` 解压后打开 `FluidCursor.app`（说明见 [macos/README.md](macos/README.md)）
 2. **双击右下角托盘图标**（或按 **`Ctrl + Alt + S`**）打开设置面板；**右键托盘图标**快速切换样式。
 3. 全局快捷键：
@@ -146,7 +147,13 @@ powershell -ExecutionPolicy Bypass -File .\uninstall_uiaccess.ps1
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-编译产物输出至 `build\FluidCursor.exe`。运行 8 语言 × 4 DPI 界面布局自检：
+编译产物输出至 `build\FluidCursor.exe`。如需同时打包 Windows 标准安装程序（`dist\FluidCursor-win64-setup.exe`，需安装 Inno Setup 6）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build_installer.ps1
+```
+
+运行 8 语言 × 4 DPI 界面布局自检：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\test_localization.ps1

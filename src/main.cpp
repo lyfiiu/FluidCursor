@@ -155,8 +155,10 @@ bool IsVersionNewer(const std::string& remoteTag, const std::string& localVer) {
 
 struct ReleaseAssetInfo {
     std::string tag;
-    std::string downloadUrl;
-    std::string sha256Hex;
+    std::string installerUrl;
+    std::string installerSha256Hex;
+    std::string portableUrl;
+    std::string portableSha256Hex;
     std::string checksumUrl;
     bool draft = false;
     bool prerelease = false;
@@ -226,7 +228,7 @@ bool HttpGetHttpsBytes(const std::wstring& url, size_t maxBytes, std::vector<uin
     }
 
     HINTERNET hSession = WinHttpOpen(
-        L"FluidCursor-Updater/2.1",
+        L"FluidCursor-Updater/2.4",
         WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
         WINHTTP_NO_PROXY_NAME,
         WINHTTP_NO_PROXY_BYPASS,
@@ -356,11 +358,12 @@ bool FetchLatestGitHubReleaseInfo(ReleaseAssetInfo& out) {
             pos = body.find(needle, assetsPos);
         }
         if (pos == std::string::npos) return;
-        size_t nextObj = body.find("\"uploader\"", pos);
         size_t dlPos = body.find("\"browser_download_url\"", pos);
-        size_t endLimit = (dlPos != std::string::npos) ? std::min(body.size(), dlPos + 512) : std::min(body.size(), pos + 4096);
-        if (nextObj != std::string::npos && nextObj < endLimit && dlPos != std::string::npos && dlPos > nextObj) {
-            endLimit = std::min(body.size(), dlPos + 512);
+        size_t endLimit = (dlPos != std::string::npos) ? body.find('}', dlPos) : std::string::npos;
+        if (endLimit == std::string::npos) {
+            endLimit = (dlPos != std::string::npos) ? std::min(body.size(), dlPos + 512) : std::min(body.size(), pos + 4096);
+        } else {
+            endLimit = std::min(body.size(), endLimit + 1);
         }
         ExtractJsonStringNear(body, pos, endLimit, "browser_download_url", outUrl);
         std::string dig;
@@ -369,26 +372,34 @@ bool FetchLatestGitHubReleaseInfo(ReleaseAssetInfo& out) {
         }
     };
 
-    findAsset("FluidCursor-win64-portable.zip", out.downloadUrl, out.sha256Hex);
+    findAsset("FluidCursor-win64-setup.exe", out.installerUrl, out.installerSha256Hex);
+    findAsset("FluidCursor-win64-portable.zip", out.portableUrl, out.portableSha256Hex);
     std::string unusedDigest;
     findAsset("SHA256SUMS.txt", out.checksumUrl, unusedDigest);
 
     // Fallback: parse SHA256SUMS.txt if GitHub API omitted asset.digest
-    if (out.sha256Hex.empty() && !out.checksumUrl.empty()) {
+    if (((!out.installerUrl.empty() && out.installerSha256Hex.empty()) ||
+         (!out.portableUrl.empty() && out.portableSha256Hex.empty())) &&
+        !out.checksumUrl.empty()) {
         std::vector<uint8_t> sumBytes;
         if (HttpGetHttpsBytes(Utf8ToWideStr(out.checksumUrl), 65536, sumBytes)) {
             std::string sumTxt(reinterpret_cast<const char*>(sumBytes.data()), sumBytes.size());
-            std::istringstream iss(sumTxt);
-            std::string line;
-            while (std::getline(iss, line)) {
-                if (line.find("FluidCursor-win64-portable.zip") == std::string::npos) continue;
-                std::istringstream ls(line);
-                std::string tok;
-                while (ls >> tok) {
-                    if (NormalizeSha256(tok, out.sha256Hex)) break;
+            auto parseHashForFile = [&](const char* filename, std::string& dstHex) {
+                if (!dstHex.empty()) return;
+                std::istringstream iss(sumTxt);
+                std::string line;
+                while (std::getline(iss, line)) {
+                    if (line.find(filename) == std::string::npos) continue;
+                    std::istringstream ls(line);
+                    std::string tok;
+                    while (ls >> tok) {
+                        if (NormalizeSha256(tok, dstHex)) break;
+                    }
+                    if (!dstHex.empty()) break;
                 }
-                if (!out.sha256Hex.empty()) break;
-            }
+            };
+            parseHashForFile("FluidCursor-win64-setup.exe", out.installerSha256Hex);
+            parseHashForFile("FluidCursor-win64-portable.zip", out.portableSha256Hex);
         }
     }
     return true;
@@ -424,7 +435,40 @@ bool IsDirectoryWritable(const std::wstring& dir) {
     return true;
 }
 
-int RunApplyUpdateHelper(DWORD parentPid, const std::wstring& stageDir, const std::wstring& targetDir) {
+void CleanupStaleUpdateArtifacts(const std::wstring& exeDir) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+
+    auto cleanPrefixedEntries = [&](const fs::path& dir, const wchar_t* prefix, bool filesOnly) {
+        if (!fs::is_directory(dir, ec)) return;
+        const size_t prefLen = wcslen(prefix);
+        for (const auto& entry : fs::directory_iterator(dir, ec)) {
+            std::wstring name = entry.path().filename().wstring();
+            if (name.size() < prefLen || _wcsnicmp(name.c_str(), prefix, prefLen) != 0) continue;
+            if (filesOnly) {
+                if (entry.is_regular_file(ec)) fs::remove(entry.path(), ec);
+            } else {
+                if (entry.is_directory(ec)) fs::remove_all(entry.path(), ec);
+            }
+        }
+    };
+
+    wchar_t tempBuf[MAX_PATH]{};
+    if (GetTempPathW(MAX_PATH, tempBuf) > 0) {
+        fs::path tempDir(tempBuf);
+        cleanPrefixedEntries(tempDir, L"FluidCursorUpdate-", false);
+        cleanPrefixedEntries(tempDir, L"FluidCursor_uac_helper_", true);
+        fs::remove(tempDir / L"FluidCursor_uninstaller.exe", ec);
+    }
+
+    if (!exeDir.empty() && IsDirectoryWritable(exeDir)) {
+        fs::path appDir(exeDir);
+        cleanPrefixedEntries(appDir, L".stage-", false);
+        cleanPrefixedEntries(appDir, L".backup-", false);
+    }
+}
+
+int RunApplyUpdateHelper(DWORD parentPid, const std::wstring& stageDir, const std::wstring& targetDir, bool preserveUIAccess) {
     namespace fs = std::filesystem;
     if (parentPid != 0) {
         HANDLE hParent = OpenProcess(SYNCHRONIZE, FALSE, parentPid);
@@ -488,22 +532,36 @@ int RunApplyUpdateHelper(DWORD parentPid, const std::wstring& stageDir, const st
         CopyFileW((srcRoot / L"config.json").c_str(), (dstRoot / L"config.json").c_str(), TRUE);
     }
 
+    // Re-apply UIAccess manifest + local self-signed signature when upgrading a Program Files UIAccess install.
+    if (ok && preserveUIAccess && UIAccessInstaller::IsPathInProgramFiles(dstExe.wstring())) {
+        if (!UIAccessInstaller::ConfigureUIAccessInPlace(dstExe.wstring())) {
+            ok = false;
+        }
+    }
+
     if (!ok) {
         for (const auto& [dst, bak] : backedUp) {
             CopyFileW(bak.c_str(), dst.c_str(), FALSE);
         }
+        fs::remove_all(backupDir, ec);
         MessageBoxW(nullptr, L"FluidCursor update failed. Previous files have been restored.", L"FluidCursor", MB_OK | MB_ICONWARNING);
         return 3;
     }
 
-    // Relaunch the newly updated FluidCursor.exe
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    PROCESS_INFORMATION pi{};
-    std::wstring cmd = L"\"" + dstExe.wstring() + L"\"";
-    if (CreateProcessW(dstExe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, dstRoot.c_str(), &si, &pi)) {
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
+    fs::remove_all(backupDir, ec);
+
+    // Relaunch the newly updated FluidCursor.exe (non-elevated via explorer.exe when elevated/UIAccess)
+    if (preserveUIAccess || UIAccessInstaller::IsProcessElevated()) {
+        UIAccessInstaller::LaunchNonElevatedViaExplorer(dstExe.wstring(), false);
+    } else {
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        PROCESS_INFORMATION pi{};
+        std::wstring cmd = L"\"" + dstExe.wstring() + L"\"";
+        if (CreateProcessW(dstExe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, dstRoot.c_str(), &si, &pi)) {
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        }
     }
     return 0;
 }
@@ -620,6 +678,15 @@ public:
                     openSettingsOnStart = true;
                 }
             }
+        }
+
+        // Best-effort cleanup of leftover temporary update/UAC helper artifacts from prior upgrades
+        {
+            std::wstring exeDirCopy = GetExeDirectory();
+            std::thread([exeDirCopy]() {
+                Sleep(3000);
+                CleanupStaleUpdateArtifacts(exeDirCopy);
+            }).detach();
         }
 
         if (openSettingsOnStart) {
@@ -842,21 +909,78 @@ private:
     }
 
     void LaunchStagedUpdateAndExit() {
+        StagedUpdateKind kind = StagedUpdateKind::None;
         std::wstring stageDir;
+        std::wstring installerPath;
+        bool needsElevation = false;
+        bool preserveUIAccess = false;
         {
             std::lock_guard<std::mutex> lk(updateMutex_);
+            kind = stagedUpdateKind_;
             stageDir = stagedUpdateDir_;
+            installerPath = stagedInstallerPath_;
+            needsElevation = stagedNeedsElevation_;
+            preserveUIAccess = stagedPreserveUIAccess_;
         }
-        if (stageDir.empty()) return;
         const std::wstring targetDir = GetExeDirectory();
+        HWND parent = settingsUI_.IsOpen() ? settingsUI_.Handle() : hostHwnd_;
+
+        if (kind == StagedUpdateKind::SetupInstaller) {
+            if (installerPath.empty() || GetFileAttributesW(installerPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
+                tray_.updateState = UpdateState::Idle;
+                return;
+            }
+            std::wstring mergeTasks;
+            mergeTasks += TrayUI::IsAutoStartEnabled() ? L"autostart" : L"!autostart";
+            mergeTasks += L",";
+            mergeTasks += (uiAccessActive_ && UIAccessInstaller::IsPathInProgramFiles(targetDir)) ? L"uiaccess" : L"!uiaccess";
+
+            std::wstring params =
+                L"/SILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CLOSEAPPLICATIONS "
+                L"/DIR=\"" + targetDir + L"\" "
+                L"/MERGETASKS=\"" + mergeTasks + L"\"";
+
+            SHELLEXECUTEINFOW sei{};
+            sei.cbSize = sizeof(sei);
+            sei.hwnd = parent;
+            sei.lpVerb = L"runas";
+            sei.lpFile = installerPath.c_str();
+            sei.lpParameters = params.c_str();
+            sei.lpDirectory = stageDir.c_str();
+            sei.nShow = SW_SHOWNORMAL;
+            if (ShellExecuteExW(&sei)) {
+                PostQuitMessage(0);
+            }
+            return;
+        }
+
+        if (kind != StagedUpdateKind::PortableZip || stageDir.empty()) return;
         const std::wstring stageExe = stageDir + L"\\FluidCursor.exe";
         if (GetFileAttributesW(stageExe.c_str()) == INVALID_FILE_ATTRIBUTES) {
             tray_.updateState = UpdateState::Idle;
             return;
         }
-        std::wstring cmd = L"\"" + stageExe + L"\" --apply-update " +
-                           std::to_wstring(GetCurrentProcessId()) +
-                           L" \"" + stageDir + L"\" \"" + targetDir + L"\"";
+        std::wstring args = L"--apply-update " +
+                            std::to_wstring(GetCurrentProcessId()) +
+                            L" \"" + stageDir + L"\" \"" + targetDir + L"\"";
+        if (preserveUIAccess) {
+            args += L" --preserve-uiaccess";
+        }
+        if (needsElevation) {
+            SHELLEXECUTEINFOW sei{};
+            sei.cbSize = sizeof(sei);
+            sei.hwnd = parent;
+            sei.lpVerb = L"runas";
+            sei.lpFile = stageExe.c_str();
+            sei.lpParameters = args.c_str();
+            sei.lpDirectory = stageDir.c_str();
+            sei.nShow = SW_HIDE;
+            if (ShellExecuteExW(&sei)) {
+                PostQuitMessage(0);
+            }
+            return;
+        }
+        std::wstring cmd = L"\"" + stageExe + L"\" " + args;
         STARTUPINFOW si{};
         si.cb = sizeof(si);
         PROCESS_INFORMATION pi{};
@@ -876,9 +1000,11 @@ private:
         PostMessageW(hostHwnd_, WM_APP_UPDATE_STATE, static_cast<WPARAM>(UpdateState::Checking), 0);
 
         const std::wstring exeDir = GetExeDirectory();
-        const bool canSelfUpdate = !uiAccessActive_ && !IsUserAnAdmin() && IsDirectoryWritable(exeDir);
+        const bool installedBySetup = UIAccessInstaller::IsInstalledBySetup(exeDir);
+        const bool needsElevation = installedBySetup || uiAccessActive_ || !IsDirectoryWritable(exeDir);
+        const bool preserveUIAccess = uiAccessActive_ && UIAccessInstaller::IsPathInProgramFiles(exeDir);
 
-        std::thread([this, exeDir, canSelfUpdate]() {
+        std::thread([this, exeDir, needsElevation, preserveUIAccess]() {
             auto resetIdle = [&]() {
                 PostMessageW(hostHwnd_, WM_APP_UPDATE_STATE, static_cast<WPARAM>(UpdateState::Idle), 0);
                 updateCheckInFlight_.store(false);
@@ -907,8 +1033,11 @@ private:
                 return;
             }
 
+            const bool useInstaller = needsElevation && !rel.installerUrl.empty() && !rel.installerSha256Hex.empty();
+            const bool usePortableZip = !useInstaller && !rel.portableUrl.empty() && !rel.portableSha256Hex.empty();
             std::wstring wTag = Utf8ToWideStr(rel.tag);
-            if (canSelfUpdate && !rel.downloadUrl.empty() && !rel.sha256Hex.empty()) {
+
+            if (useInstaller || usePortableZip) {
                 std::wstring msg = std::wstring(fc::i18n::Tr(L"New version found ")) + wTag +
                                    fc::i18n::Tr(L" (current version v") + kAppVersionW +
                                    fc::i18n::Tr(L").\n\nDownload and install now (your config.json will be preserved)?\nClick No to open GitHub Releases instead.");
@@ -924,40 +1053,64 @@ private:
                 }
 
                 PostMessageW(hostHwnd_, WM_APP_UPDATE_STATE, static_cast<WPARAM>(UpdateState::Downloading), 0);
-                std::vector<uint8_t> zipBytes;
-                std::string actualSha;
-                bool verified = HttpGetHttpsBytes(Utf8ToWideStr(rel.downloadUrl), 32u * 1024u * 1024u, zipBytes) &&
-                                ComputeSha256Hex(zipBytes.data(), zipBytes.size(), actualSha) &&
-                                actualSha == rel.sha256Hex;
 
                 namespace fs = std::filesystem;
                 std::error_code ec;
-                fs::path stageDir = fs::path(exeDir) / (L".stage-" + std::to_wstring(GetTickCount64()));
+                wchar_t tempBuf[MAX_PATH]{};
+                fs::path stageRoot = (GetTempPathW(MAX_PATH, tempBuf) > 0) ? fs::path(tempBuf) : fs::path(exeDir);
+                fs::path stageDir = stageRoot / (L"FluidCursorUpdate-" + std::to_wstring(GetTickCount64()));
                 bool stagedOk = false;
-                if (verified) {
-                    fs::create_directories(stageDir, ec);
-                    fs::path zipPath = stageDir / L"release.zip";
-                    std::ofstream ofs(zipPath, std::ios::binary);
-                    if (ofs.is_open()) {
-                        ofs.write(reinterpret_cast<const char*>(zipBytes.data()), static_cast<std::streamsize>(zipBytes.size()));
-                        ofs.close();
-                        // Extract via Windows built-in System32 tar.exe (zero .NET / PowerShell policy dependencies)
-                        wchar_t sysDir[MAX_PATH]{};
-                        GetSystemDirectoryW(sysDir, MAX_PATH);
-                        std::wstring tarExe = std::wstring(sysDir) + L"\\tar.exe";
-                        std::wstring cmd = L"\"" + tarExe + L"\" -xf \"" + zipPath.wstring() + L"\" -C \"" + stageDir.wstring() + L"\"";
-                        STARTUPINFOW si{};
-                        si.cb = sizeof(si);
-                        PROCESS_INFORMATION pi{};
-                        if (CreateProcessW(tarExe.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, stageDir.c_str(), &si, &pi)) {
-                            WaitForSingleObject(pi.hProcess, 30000);
-                            DWORD exitCode = 1;
-                            GetExitCodeProcess(pi.hProcess, &exitCode);
-                            CloseHandle(pi.hThread);
-                            CloseHandle(pi.hProcess);
-                            fs::remove(zipPath, ec);
-                            if (exitCode == 0 && VerifyStagedExeProductName((stageDir / L"FluidCursor.exe").wstring())) {
+                fs::path stagedInstaller;
+
+                if (useInstaller) {
+                    std::vector<uint8_t> exeBytes;
+                    std::string actualSha;
+                    bool verified = HttpGetHttpsBytes(Utf8ToWideStr(rel.installerUrl), 64u * 1024u * 1024u, exeBytes) &&
+                                    ComputeSha256Hex(exeBytes.data(), exeBytes.size(), actualSha) &&
+                                    actualSha == rel.installerSha256Hex;
+                    if (verified) {
+                        fs::create_directories(stageDir, ec);
+                        stagedInstaller = stageDir / L"FluidCursor-win64-setup.exe";
+                        std::ofstream ofs(stagedInstaller, std::ios::binary);
+                        if (ofs.is_open()) {
+                            ofs.write(reinterpret_cast<const char*>(exeBytes.data()), static_cast<std::streamsize>(exeBytes.size()));
+                            ofs.close();
+                            if (VerifyStagedExeProductName(stagedInstaller.wstring())) {
                                 stagedOk = true;
+                            }
+                        }
+                    }
+                } else {
+                    std::vector<uint8_t> zipBytes;
+                    std::string actualSha;
+                    bool verified = HttpGetHttpsBytes(Utf8ToWideStr(rel.portableUrl), 32u * 1024u * 1024u, zipBytes) &&
+                                    ComputeSha256Hex(zipBytes.data(), zipBytes.size(), actualSha) &&
+                                    actualSha == rel.portableSha256Hex;
+                    if (verified) {
+                        fs::create_directories(stageDir, ec);
+                        fs::path zipPath = stageDir / L"release.zip";
+                        std::ofstream ofs(zipPath, std::ios::binary);
+                        if (ofs.is_open()) {
+                            ofs.write(reinterpret_cast<const char*>(zipBytes.data()), static_cast<std::streamsize>(zipBytes.size()));
+                            ofs.close();
+                            // Extract via Windows built-in System32 tar.exe (zero .NET / PowerShell policy dependencies)
+                            wchar_t sysDir[MAX_PATH]{};
+                            GetSystemDirectoryW(sysDir, MAX_PATH);
+                            std::wstring tarExe = std::wstring(sysDir) + L"\\tar.exe";
+                            std::wstring cmd = L"\"" + tarExe + L"\" -xf \"" + zipPath.wstring() + L"\" -C \"" + stageDir.wstring() + L"\"";
+                            STARTUPINFOW si{};
+                            si.cb = sizeof(si);
+                            PROCESS_INFORMATION pi{};
+                            if (CreateProcessW(tarExe.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, stageDir.c_str(), &si, &pi)) {
+                                WaitForSingleObject(pi.hProcess, 30000);
+                                DWORD exitCode = 1;
+                                GetExitCodeProcess(pi.hProcess, &exitCode);
+                                CloseHandle(pi.hThread);
+                                CloseHandle(pi.hProcess);
+                                fs::remove(zipPath, ec);
+                                if (exitCode == 0 && VerifyStagedExeProductName((stageDir / L"FluidCursor.exe").wstring())) {
+                                    stagedOk = true;
+                                }
                             }
                         }
                     }
@@ -979,19 +1132,18 @@ private:
 
                 {
                     std::lock_guard<std::mutex> lk(updateMutex_);
+                    stagedUpdateKind_ = useInstaller ? StagedUpdateKind::SetupInstaller : StagedUpdateKind::PortableZip;
                     stagedUpdateDir_ = stageDir.wstring();
+                    stagedInstallerPath_ = stagedInstaller.wstring();
+                    stagedNeedsElevation_ = needsElevation;
+                    stagedPreserveUIAccess_ = preserveUIAccess;
                 }
                 PostMessageW(hostHwnd_, WM_APP_UPDATE_STATE, static_cast<WPARAM>(UpdateState::Ready), 0);
                 updateCheckInFlight_.store(false);
 
-                int restartAns = MessageBoxW(
-                    parent,
-                    fc::i18n::Tr(L"Update downloaded and verified. Restart FluidCursor now to apply?"),
-                    fc::i18n::Tr(L"Update and restart"),
-                    MB_YESNO | MB_ICONINFORMATION);
-                if (restartAns == IDYES) {
-                    PostMessageW(hostHwnd_, WM_COMMAND, CMD_UPDATE_RESTART, 0);
-                }
+                // Automatically launch the verified upgrade now that the user confirmed download & install.
+                // If elevation is cancelled, UpdateState::Ready stays in the tray menu for one-click retry.
+                PostMessageW(hostHwnd_, WM_COMMAND, CMD_UPDATE_RESTART, 0);
                 return;
             }
 
@@ -1107,6 +1259,19 @@ private:
     void PromptToggleUIAccess() {
         HWND parent = settingsUI_.IsOpen() ? settingsUI_.Handle() : hostHwnd_;
         if (uiAccessActive_) {
+            if (UIAccessInstaller::IsInstalledBySetup(GetExeDirectory())) {
+                int ans = MessageBoxW(
+                    parent,
+                    fc::i18n::Tr(L"The system UI overlay (UIAccess) is active.\n\nClick Yes to disable UIAccess and remove its locally trusted self-signed certificate (FluidCursor stays installed; uninstall anytime from Windows Settings > Apps)."),
+                    fc::i18n::Tr(L"Disable system UI overlay"),
+                    MB_YESNO | MB_ICONQUESTION);
+                if (ans == IDYES) {
+                    if (UIAccessInstaller::LaunchElevatedDisableInPlace(parent)) {
+                        PostQuitMessage(0);
+                    }
+                }
+                return;
+            }
             int ans = MessageBoxW(
                 parent,
                 fc::i18n::Tr(L"The system UI overlay (UIAccess) is active.\n\nClick Yes to uninstall Program Files\\FluidCursor and remove its locally trusted self-signed certificate."),
@@ -2229,10 +2394,16 @@ private:
     TrayUI tray_;
     SettingsUI settingsUI_;
 
+    enum class StagedUpdateKind { None, PortableZip, SetupInstaller };
+
     std::mutex configMutex_;
     std::mutex inputMutex_;
     std::mutex updateMutex_;
+    StagedUpdateKind stagedUpdateKind_ = StagedUpdateKind::None;
     std::wstring stagedUpdateDir_;
+    std::wstring stagedInstallerPath_;
+    bool stagedNeedsElevation_ = false;
+    bool stagedPreserveUIAccess_ = false;
     bool toggleHotkeyConflict_ = false;
     bool settingsHotkeyConflict_ = false;
 
@@ -2352,7 +2523,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     bool openSettingsOnStart = false;
     bool runInstallUIAccess = false;
     bool runUninstallUIAccess = false;
+    bool runDisableUIAccess = false;
+    bool runConfigureUIAccessInPlace = false;
+    bool runCleanupUIAccessCert = false;
     bool runApplyUpdate = false;
+    bool applyUpdatePreserveUIAccess = false;
 
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -2365,6 +2540,17 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
                 updateParentPid = static_cast<DWORD>(wcstoul(argv[++i], nullptr, 10));
                 updateStageDir = argv[++i];
                 updateTargetDir = argv[++i];
+            } else if (wcscmp(argv[i], L"--preserve-uiaccess") == 0) {
+                applyUpdatePreserveUIAccess = true;
+            } else if (wcscmp(argv[i], L"--configure-uiaccess") == 0) {
+                runConfigureUIAccessInPlace = true;
+                if (i + 1 < argc && argv[i + 1][0] != L'-') uiAccessSrcExe = argv[++i];
+            } else if (wcscmp(argv[i], L"--cleanup-uiaccess-cert") == 0) {
+                runCleanupUIAccessCert = true;
+            } else if (wcscmp(argv[i], L"--disable-uiaccess") == 0) {
+                runDisableUIAccess = true;
+                if (i + 1 < argc && argv[i + 1][0] != L'-') uiAccessSrcExe = argv[++i];
+                if (i + 1 < argc && argv[i + 1][0] != L'-') installerCallerPid = static_cast<DWORD>(wcstoul(argv[++i], nullptr, 10));
             } else if (wcscmp(argv[i], L"--install-uiaccess") == 0) {
                 runInstallUIAccess = true;
                 if (i + 1 < argc && argv[i + 1][0] != L'-') uiAccessSrcExe = argv[++i];
@@ -2383,13 +2569,36 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
         LocalFree(argv);
     }
 
-    if (runInstallUIAccess || runUninstallUIAccess) {
+    if (runInstallUIAccess || runUninstallUIAccess || runDisableUIAccess) {
         fc::i18n::Init({});
         fc::i18n::Select("auto");
     }
 
     if (runApplyUpdate) {
-        int rc = RunApplyUpdateHelper(updateParentPid, updateStageDir, updateTargetDir);
+        int rc = RunApplyUpdateHelper(updateParentPid, updateStageDir, updateTargetDir, applyUpdatePreserveUIAccess);
+        CoUninitialize();
+        return rc;
+    }
+
+    if (runConfigureUIAccessInPlace) {
+        if (uiAccessSrcExe.empty()) {
+            wchar_t selfBuf[MAX_PATH]{};
+            GetModuleFileNameW(nullptr, selfBuf, MAX_PATH);
+            uiAccessSrcExe = selfBuf;
+        }
+        bool ok = fc::UIAccessInstaller::ConfigureUIAccessInPlace(uiAccessSrcExe);
+        CoUninitialize();
+        return ok ? 0 : 1;
+    }
+
+    if (runCleanupUIAccessCert) {
+        fc::UIAccessInstaller::CleanupLocalUIAccessCertAndCursors();
+        CoUninitialize();
+        return 0;
+    }
+
+    if (runDisableUIAccess) {
+        int rc = fc::UIAccessInstaller::RunElevatedDisableInPlace(uiAccessSrcExe, installerCallerPid);
         CoUninitialize();
         return rc;
     }

@@ -33,6 +33,15 @@ jobs:
         shell: pwsh
         run: .\test_localization.ps1
 
+      - name: Build Windows Installer (Inno Setup 6)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          .\build_installer.ps1 -SkipAppBuild
+
       - name: Package portable ZIP and compute SHA-256
         shell: pwsh
         run: |
@@ -48,18 +57,21 @@ jobs:
           Copy-Item LICENSE dist\FluidCursor\
           Compress-Archive -Path dist\FluidCursor\* -DestinationPath dist\FluidCursor-win64-portable.zip -Force
           $exeHash = (Get-FileHash build\FluidCursor.exe -Algorithm SHA256).Hash
+          $setupHash = (Get-FileHash dist\FluidCursor-win64-setup.exe -Algorithm SHA256).Hash
           $zipHash = (Get-FileHash dist\FluidCursor-win64-portable.zip -Algorithm SHA256).Hash
           @"
           FluidCursor.exe  $exeHash
+          FluidCursor-win64-setup.exe  $setupHash
           FluidCursor-win64-portable.zip  $zipHash
           "@ | Set-Content -Path dist\SHA256SUMS.txt -Encoding UTF8
           Get-Content dist\SHA256SUMS.txt
 
-      - name: Upload portable artifact
+      - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: FluidCursor-win64-portable
+          name: FluidCursor-win64
           path: |
+            dist/FluidCursor-win64-setup.exe
             dist/FluidCursor-win64-portable.zip
             dist/SHA256SUMS.txt
 
@@ -72,9 +84,9 @@ jobs:
           $tag = $env:GITHUB_REF_NAME
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag dist\FluidCursor-win64-portable.zip dist\SHA256SUMS.txt --clobber
+            gh release upload $tag dist\FluidCursor-win64-setup.exe dist\FluidCursor-win64-portable.zip dist\SHA256SUMS.txt --clobber
           } else {
-            gh release create $tag dist\FluidCursor-win64-portable.zip dist\SHA256SUMS.txt --title "FluidCursor $tag" --generate-notes
+            gh release create $tag dist\FluidCursor-win64-setup.exe dist\FluidCursor-win64-portable.zip dist\SHA256SUMS.txt --title "FluidCursor $tag" --generate-notes
           }
 
   build-macos:

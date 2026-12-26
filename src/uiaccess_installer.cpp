@@ -3,6 +3,8 @@
 #include "cursor_guard.h"
 #include "tray_ui.h"
 
+#include <cwctype>
+#include <filesystem>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <string>
@@ -11,6 +13,9 @@
 namespace fc {
 
 namespace {
+
+constexpr wchar_t kSetupUninstallRegKey[] =
+    L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{7A9E4C1B-5F82-4D9E-A3E1-8C4B6D2E9F10}_is1";
 
 constexpr const char* kUIAccessManifestXml =
     "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n"
@@ -29,6 +34,56 @@ constexpr const char* kUIAccessManifestXml =
     "    </security>\r\n"
     "  </trustInfo>\r\n"
     "</assembly>\r\n";
+
+constexpr const char* kStandardManifestXml =
+    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n"
+    "<assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\">\r\n"
+    "  <dependency>\r\n"
+    "    <dependentAssembly>\r\n"
+    "      <assemblyIdentity type=\"win32\" name=\"Microsoft.Windows.Common-Controls\" "
+    "version=\"6.0.0.0\" processorArchitecture=\"amd64\" publicKeyToken=\"6595b64144ccf1df\" language=\"*\"/>\r\n"
+    "    </dependentAssembly>\r\n"
+    "  </dependency>\r\n"
+    "  <trustInfo xmlns=\"urn:schemas-microsoft-com:asm.v3\">\r\n"
+    "    <security>\r\n"
+    "      <requestedPrivileges>\r\n"
+    "        <requestedExecutionLevel level=\"asInvoker\" uiAccess=\"false\"/>\r\n"
+    "      </requestedPrivileges>\r\n"
+    "    </security>\r\n"
+    "  </trustInfo>\r\n"
+    "</assembly>\r\n";
+
+std::wstring NormalizeWinPath(std::wstring p) {
+    for (wchar_t& ch : p) {
+        if (ch == L'/') ch = L'\\';
+    }
+    while (p.size() > 3 && p.back() == L'\\') {
+        p.pop_back();
+    }
+    return p;
+}
+
+bool PathsEqualInsensitive(const std::wstring& a, const std::wstring& b) {
+    return _wcsicmp(NormalizeWinPath(a).c_str(), NormalizeWinPath(b).c_str()) == 0;
+}
+
+bool IsUnderDirectory(const std::wstring& candidate, const std::wstring& baseDir) {
+    std::wstring cand = NormalizeWinPath(candidate);
+    std::wstring base = NormalizeWinPath(baseDir);
+    if (base.empty() || cand.size() < base.size()) return false;
+    if (_wcsnicmp(cand.c_str(), base.c_str(), base.size()) != 0) return false;
+    return cand.size() == base.size() || cand[base.size()] == L'\\';
+}
+
+std::wstring EscapePsSingleQuoted(const std::wstring& s) {
+    std::wstring out;
+    out.reserve(s.size() + 8);
+    for (wchar_t ch : s) {
+        if (ch == L'\'') out += L"''";
+        else out.push_back(ch);
+    }
+    return out;
+}
 
 std::wstring GetProgramFilesInstallDir() {
     wchar_t pfBuf[MAX_PATH]{};
@@ -59,17 +114,42 @@ bool SeedInstallConfig(const std::wstring& source, const std::wstring& destinati
     return error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS;
 }
 
-bool EmbedUIAccessManifestInExe(const std::wstring& exePath) {
+// Strip any existing Authenticode signature before mutating PE resources (prevents broken signatures).
+void StripAuthenticodeSignature(const std::wstring& exePath) {
+    HMODULE hImgHlp = LoadLibraryW(L"imagehlp.dll");
+    if (!hImgHlp) return;
+    using EnumCertsFn = BOOL(WINAPI*)(HANDLE, DWORD, PDWORD, PDWORD, DWORD);
+    using RemoveCertFn = BOOL(WINAPI*)(HANDLE, DWORD);
+    auto pEnum = reinterpret_cast<EnumCertsFn>(GetProcAddress(hImgHlp, "ImageEnumerateCertificates"));
+    auto pRemove = reinterpret_cast<RemoveCertFn>(GetProcAddress(hImgHlp, "ImageRemoveCertificate"));
+    if (pEnum && pRemove) {
+        HANDLE hFile = CreateFileW(
+            exePath.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (hFile != INVALID_HANDLE_VALUE) {
+            DWORD count = 0;
+            if (pEnum(hFile, 0xFF /*CERT_SECTION_TYPE_ANY*/, &count, nullptr, 0) && count > 0) {
+                for (DWORD i = count; i > 0; --i) {
+                    pRemove(hFile, i - 1);
+                }
+            }
+            CloseHandle(hFile);
+        }
+    }
+    FreeLibrary(hImgHlp);
+}
+
+bool EmbedManifestInExe(const std::wstring& exePath, const char* manifestXml) {
     HANDLE hUpdate = BeginUpdateResourceW(exePath.c_str(), FALSE);
     if (!hUpdate) return false;
 
-    const DWORD len = static_cast<DWORD>(std::strlen(kUIAccessManifestXml));
+    const DWORD len = static_cast<DWORD>(std::strlen(manifestXml));
     BOOL ok = UpdateResourceW(
         hUpdate,
         RT_MANIFEST,
         MAKEINTRESOURCEW(1),
         MAKELANGID(LANG_NEUTRAL, SUBLANG_NEUTRAL),
-        const_cast<char*>(kUIAccessManifestXml),
+        const_cast<char*>(manifestXml),
         len);
 
     if (!ok) {
@@ -83,7 +163,8 @@ bool RunHiddenPowerShellScript(const std::wstring& scriptText, DWORD& outExitCod
     wchar_t tempDir[MAX_PATH]{};
     if (GetTempPathW(MAX_PATH, tempDir) == 0) return false;
 
-    std::wstring ps1Path = std::wstring(tempDir) + L"FluidCursor_uiaccess_helper.ps1";
+    std::wstring ps1Path = std::wstring(tempDir) + L"FluidCursor_uiaccess_helper_" +
+                           std::to_wstring(GetCurrentProcessId()) + L".ps1";
     HANDLE hFile = CreateFileW(ps1Path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (hFile == INVALID_HANDLE_VALUE) return false;
 
@@ -134,7 +215,7 @@ void StopRunningFluidCursorInstances(DWORD skipPid) {
     if (HWND existing = FindWindowW(L"FluidCursorHostWindowClass", nullptr)) {
         DWORD hostPid = 0;
         GetWindowThreadProcessId(existing, &hostPid);
-        if (hostPid != 0 && hostPid != skipPid) {
+        if (hostPid != 0 && hostPid != skipPid && hostPid != GetCurrentProcessId()) {
             PostMessageW(existing, WM_CLOSE, 0, 0);
             HANDLE hProc = OpenProcess(SYNCHRONIZE, FALSE, hostPid);
             if (hProc) {
@@ -146,7 +227,7 @@ void StopRunningFluidCursorInstances(DWORD skipPid) {
     if (skipPid != 0 && skipPid != GetCurrentProcessId()) {
         HANDLE hCaller = OpenProcess(SYNCHRONIZE | PROCESS_TERMINATE, FALSE, skipPid);
         if (hCaller) {
-            if (WaitForSingleObject(hCaller, 500) == WAIT_TIMEOUT) {
+            if (WaitForSingleObject(hCaller, 800) == WAIT_TIMEOUT) {
                 TerminateProcess(hCaller, 0);
                 WaitForSingleObject(hCaller, 500);
             }
@@ -156,27 +237,26 @@ void StopRunningFluidCursorInstances(DWORD skipPid) {
     CursorGuard::EmergencyRestoreSystemCursors();
 }
 
-bool LaunchNonElevatedFromElevated(const std::wstring& exePath, const std::wstring& args) {
-    // Drop a one-shot temp flag when requesting Settings on first launch, then invoke explorer.exe
-    // so the interactive non-elevated Windows Shell launches the signed Program Files binary through
-    // Appinfo and Windows genuinely grants TokenUIAccess = 1!
-    if (args.find(L"--settings") != std::wstring::npos) {
-        wchar_t tempDir[MAX_PATH]{};
-        if (GetTempPathW(MAX_PATH, tempDir) > 0) {
-            std::wstring flagPath = std::wstring(tempDir) + L"FluidCursor_open_settings.flag";
-            HANDLE hf = CreateFileW(flagPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-            if (hf != INVALID_HANDLE_VALUE) CloseHandle(hf);
+bool WaitForExeWriteAccess(const std::wstring& exePath, int maxAttempts = 25) {
+    for (int attempt = 0; attempt < maxAttempts; ++attempt) {
+        HANDLE h = CreateFileW(exePath.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h != INVALID_HANDLE_VALUE) {
+            CloseHandle(h);
+            return true;
         }
+        Sleep(160);
     }
-    std::wstring quoted = L"\"" + exePath + L"\"";
-    HINSTANCE res = ShellExecuteW(nullptr, L"open", L"explorer.exe", quoted.c_str(),
-                                  DirOfPath(exePath).c_str(), SW_SHOWNORMAL);
-    if (reinterpret_cast<INT_PTR>(res) > 32) {
-        return true;
-    }
-    HINSTANCE fb = ShellExecuteW(nullptr, L"open", exePath.c_str(), args.empty() ? nullptr : args.c_str(),
-                                 DirOfPath(exePath).c_str(), SW_SHOWNORMAL);
-    return reinterpret_cast<INT_PTR>(fb) > 32;
+    return false;
+}
+
+bool CopySelfToTempHelper(std::wstring& outTempExe) {
+    wchar_t selfExe[MAX_PATH]{};
+    if (GetModuleFileNameW(nullptr, selfExe, MAX_PATH) == 0) return false;
+    wchar_t tempDir[MAX_PATH]{};
+    if (GetTempPathW(MAX_PATH, tempDir) == 0) return false;
+    outTempExe = std::wstring(tempDir) + L"FluidCursor_uac_helper_" + std::to_wstring(GetCurrentProcessId()) + L".exe";
+    return CopyFileW(selfExe, outTempExe.c_str(), FALSE) != FALSE;
 }
 
 } // namespace
@@ -191,15 +271,151 @@ bool UIAccessInstaller::IsProcessElevated() {
     return isElev;
 }
 
+bool UIAccessInstaller::IsPathInProgramFiles(const std::wstring& path) {
+    if (path.empty()) return false;
+    wchar_t pfBuf[MAX_PATH]{};
+    DWORD n = GetEnvironmentVariableW(L"ProgramFiles", pfBuf, MAX_PATH);
+    if (n > 0 && n < MAX_PATH && IsUnderDirectory(path, pfBuf)) return true;
+
+    wchar_t pf86Buf[MAX_PATH]{};
+    DWORD n86 = GetEnvironmentVariableW(L"ProgramFiles(x86)", pf86Buf, MAX_PATH);
+    if (n86 > 0 && n86 < MAX_PATH && IsUnderDirectory(path, pf86Buf)) return true;
+
+    return false;
+}
+
 bool UIAccessInstaller::IsInstalledInProgramFiles() {
     std::wstring target = GetProgramFilesInstallDir() + L"\\FluidCursor.exe";
     DWORD attr = GetFileAttributesW(target.c_str());
     return (attr != INVALID_FILE_ATTRIBUTES) && ((attr & FILE_ATTRIBUTE_DIRECTORY) == 0);
 }
 
+bool UIAccessInstaller::IsInstalledBySetup(const std::wstring& exeDir) {
+    if (exeDir.empty()) return false;
+    std::wstring unins = NormalizeWinPath(exeDir) + L"\\unins000.exe";
+    DWORD attr = GetFileAttributesW(unins.c_str());
+    if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+        return true;
+    }
+
+    auto checkKey = [&](HKEY root) -> bool {
+        HKEY hKey = nullptr;
+        if (RegOpenKeyExW(root, kSetupUninstallRegKey, 0, KEY_READ | KEY_WOW64_64KEY, &hKey) != ERROR_SUCCESS) {
+            return false;
+        }
+        wchar_t locBuf[MAX_PATH * 2]{};
+        DWORD bytes = sizeof(locBuf);
+        bool match = false;
+        if (RegQueryValueExW(hKey, L"InstallLocation", nullptr, nullptr,
+                             reinterpret_cast<BYTE*>(locBuf), &bytes) == ERROR_SUCCESS) {
+            match = PathsEqualInsensitive(locBuf, exeDir);
+        }
+        RegCloseKey(hKey);
+        return match;
+    };
+    return checkKey(HKEY_LOCAL_MACHINE) || checkKey(HKEY_CURRENT_USER);
+}
+
+bool UIAccessInstaller::LaunchNonElevatedViaExplorer(const std::wstring& exePath, bool openSettings) {
+    // Drop a one-shot temp flag when requesting Settings on launch, then invoke explorer.exe
+    // so the interactive non-elevated Windows Shell launches the signed Program Files binary through
+    // Appinfo and Windows genuinely grants TokenUIAccess = 1!
+    if (openSettings) {
+        wchar_t tempDir[MAX_PATH]{};
+        if (GetTempPathW(MAX_PATH, tempDir) > 0) {
+            std::wstring flagPath = std::wstring(tempDir) + L"FluidCursor_open_settings.flag";
+            HANDLE hf = CreateFileW(flagPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (hf != INVALID_HANDLE_VALUE) CloseHandle(hf);
+        }
+    }
+    std::wstring quoted = L"\"" + exePath + L"\"";
+    HINSTANCE res = ShellExecuteW(nullptr, L"open", L"explorer.exe", quoted.c_str(),
+                                  DirOfPath(exePath).c_str(), SW_SHOWNORMAL);
+    if (reinterpret_cast<INT_PTR>(res) > 32) {
+        return true;
+    }
+    HINSTANCE fb = ShellExecuteW(nullptr, L"open", exePath.c_str(), openSettings ? L"--settings" : nullptr,
+                                 DirOfPath(exePath).c_str(), SW_SHOWNORMAL);
+    return reinterpret_cast<INT_PTR>(fb) > 32;
+}
+
+bool UIAccessInstaller::ConfigureUIAccessInPlace(const std::wstring& targetExe) {
+    // Windows refuses to launch uiAccess="true" executables outside trusted Program Files paths.
+    if (!IsPathInProgramFiles(targetExe)) return false;
+
+    // Never attempt to mutate our own currently executing image (Windows locks running EXEs).
+    wchar_t selfBuf[MAX_PATH]{};
+    if (GetModuleFileNameW(nullptr, selfBuf, MAX_PATH) > 0 && PathsEqualInsensitive(selfBuf, targetExe)) {
+        return false;
+    }
+
+    DWORD attr = GetFileAttributesW(targetExe.c_str());
+    if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_DIRECTORY) != 0) return false;
+
+    WaitForExeWriteAccess(targetExe);
+    StripAuthenticodeSignature(targetExe);
+
+    // 1. Embed uiAccess="true" manifest directly via pure Win32 Resource API (ZERO Windows SDK / mt.exe needed!)
+    if (!EmbedManifestInExe(targetExe, kUIAccessManifestXml)) {
+        return false;
+    }
+
+    // 2. Create/reuse local-only self-signed code signing certificate & sign targetExe
+    std::wstring escapedTarget = EscapePsSingleQuoted(targetExe);
+    std::wstring psScript =
+        L"$ErrorActionPreference = 'Stop'\r\n"
+        L"$target = '" + escapedTarget + L"'\r\n"
+        L"$subject = 'CN=FluidCursor Local UIAccess'\r\n"
+        L"$cert = Get-ChildItem Cert:\\LocalMachine\\My | Where-Object { $_.Subject -eq $subject } | Select-Object -First 1\r\n"
+        L"if (-not $cert) {\r\n"
+        L"  $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject $subject "
+        L"-CertStoreLocation 'Cert:\\LocalMachine\\My' -KeyAlgorithm RSA -KeyLength 2048 "
+        L"-HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(5)\r\n"
+        L"}\r\n"
+        L"$cer = Join-Path $env:TEMP 'FluidCursor_LocalUIAccess.cer'\r\n"
+        L"Export-Certificate -Cert $cert -FilePath $cer -Force | Out-Null\r\n"
+        L"Import-Certificate -FilePath $cer -CertStoreLocation 'Cert:\\LocalMachine\\Root' | Out-Null\r\n"
+        L"Import-Certificate -FilePath $cer -CertStoreLocation 'Cert:\\LocalMachine\\TrustedPublisher' | Out-Null\r\n"
+        L"Remove-Item $cer -Force -ErrorAction SilentlyContinue\r\n"
+        L"$sig = Set-AuthenticodeSignature -FilePath $target -Certificate $cert -HashAlgorithm SHA256\r\n"
+        L"if ($sig.Status -ne 'Valid') { throw ('Signature status: ' + $sig.Status) }\r\n";
+
+    DWORD psExit = 1;
+    return RunHiddenPowerShellScript(psScript, psExit) && psExit == 0;
+}
+
+void UIAccessInstaller::CleanupLocalUIAccessCertAndCursors() {
+    std::wstring psScript =
+        L"$ErrorActionPreference = 'SilentlyContinue'\r\n"
+        L"$subject = 'CN=FluidCursor Local UIAccess'\r\n"
+        L"foreach ($store in @('Cert:\\LocalMachine\\My', 'Cert:\\LocalMachine\\Root', 'Cert:\\LocalMachine\\TrustedPublisher')) {\r\n"
+        L"  Get-ChildItem $store | Where-Object { $_.Subject -eq $subject } | ForEach-Object { Remove-Item $_.PSPath -Force }\r\n"
+        L"}\r\n";
+    DWORD psExit = 0;
+    RunHiddenPowerShellScript(psScript, psExit);
+    CursorGuard::EmergencyRestoreSystemCursors();
+}
+
+bool UIAccessInstaller::DisableUIAccessInPlace(const std::wstring& targetExe) {
+    bool ok = true;
+    if (!targetExe.empty()) {
+        WaitForExeWriteAccess(targetExe);
+        StripAuthenticodeSignature(targetExe);
+        ok = EmbedManifestInExe(targetExe, kStandardManifestXml);
+    }
+    CleanupLocalUIAccessCertAndCursors();
+    return ok;
+}
+
 bool UIAccessInstaller::LaunchElevatedInstall(HWND parentHwnd) {
     wchar_t selfExe[MAX_PATH]{};
     if (GetModuleFileNameW(nullptr, selfExe, MAX_PATH) == 0) return false;
+
+    // Copy helper binary to TEMP so in-place Program Files UIAccess enable never self-locks FluidCursor.exe.
+    std::wstring helperExe;
+    if (!CopySelfToTempHelper(helperExe)) {
+        helperExe = selfExe;
+    }
 
     std::wstring params = L"--install-uiaccess \"";
     params += selfExe;
@@ -210,23 +426,39 @@ bool UIAccessInstaller::LaunchElevatedInstall(HWND parentHwnd) {
     sei.cbSize = sizeof(sei);
     sei.hwnd = parentHwnd;
     sei.lpVerb = L"runas";
-    sei.lpFile = selfExe;
+    sei.lpFile = helperExe.c_str();
     sei.lpParameters = params.c_str();
     sei.nShow = SW_HIDE;
     return ShellExecuteExW(&sei) != FALSE;
 }
 
 bool UIAccessInstaller::LaunchElevatedUninstall(HWND parentHwnd) {
+    std::wstring tempExe;
+    if (!CopySelfToTempHelper(tempExe)) return false;
+
+    std::wstring params = L"--uninstall-uiaccess ";
+    params += std::to_wstring(GetCurrentProcessId());
+
+    SHELLEXECUTEINFOW sei{};
+    sei.cbSize = sizeof(sei);
+    sei.hwnd = parentHwnd;
+    sei.lpVerb = L"runas";
+    sei.lpFile = tempExe.c_str();
+    sei.lpParameters = params.c_str();
+    sei.nShow = SW_HIDE;
+    return ShellExecuteExW(&sei) != FALSE;
+}
+
+bool UIAccessInstaller::LaunchElevatedDisableInPlace(HWND parentHwnd) {
     wchar_t selfExe[MAX_PATH]{};
     if (GetModuleFileNameW(nullptr, selfExe, MAX_PATH) == 0) return false;
 
-    // Copy helper binary to TEMP before elevated uninstall so Program Files\FluidCursor can be deleted cleanly!
-    wchar_t tempDir[MAX_PATH]{};
-    if (GetTempPathW(MAX_PATH, tempDir) == 0) return false;
-    std::wstring tempExe = std::wstring(tempDir) + L"FluidCursor_uninstaller.exe";
-    CopyFileW(selfExe, tempExe.c_str(), FALSE);
+    std::wstring tempExe;
+    if (!CopySelfToTempHelper(tempExe)) return false;
 
-    std::wstring params = L"--uninstall-uiaccess ";
+    std::wstring params = L"--disable-uiaccess \"";
+    params += selfExe;
+    params += L"\" ";
     params += std::to_wstring(GetCurrentProcessId());
 
     SHELLEXECUTEINFOW sei{};
@@ -247,7 +479,7 @@ int UIAccessInstaller::RunElevatedInstall(const std::wstring& sourceExePath, DWO
         srcExe = selfBuf;
     }
 
-    const std::wstring installDir = GetProgramFilesInstallDir();
+    const std::wstring installDir = IsPathInProgramFiles(srcExe) ? DirOfPath(srcExe) : GetProgramFilesInstallDir();
     const std::wstring targetExe = installDir + L"\\FluidCursor.exe";
     const std::wstring targetCfg = installDir + L"\\config.json";
     const std::wstring srcCfg = DirOfPath(srcExe) + L"\\config.json";
@@ -259,61 +491,50 @@ int UIAccessInstaller::RunElevatedInstall(const std::wstring& sourceExePath, DWO
 
     CreateDirectoryW(installDir.c_str(), nullptr);
 
-    if (!SeedInstallConfig(srcCfg, targetCfg)) {
-        MessageBoxW(nullptr, fc::i18n::Tr(L"Could not initialize config.json in the installation folder. Check file and folder permissions. Existing settings have not been overwritten."),
-                    fc::i18n::Tr(L"FluidCursor system UI overlay installation failed"), MB_OK | MB_ICONERROR);
-        return 4;
-    }
-
-    // Only replace the executable on subsequent installs.
-    bool copied = false;
-    for (int attempt = 0; attempt < 5; ++attempt) {
-        if (CopyFileW(srcExe.c_str(), targetExe.c_str(), FALSE)) {
-            copied = true;
-            break;
+    if (!PathsEqualInsensitive(srcExe, targetExe)) {
+        if (!SeedInstallConfig(srcCfg, targetCfg)) {
+            MessageBoxW(nullptr, fc::i18n::Tr(L"Could not initialize config.json in the installation folder. Check file and folder permissions. Existing settings have not been overwritten."),
+                        fc::i18n::Tr(L"FluidCursor system UI overlay installation failed"), MB_OK | MB_ICONERROR);
+            return 4;
         }
-        Sleep(250);
-    }
-    if (!copied) {
-        MessageBoxW(nullptr, fc::i18n::Tr(L"Could not copy FluidCursor.exe to Program Files\\FluidCursor. Close the running instance and retry."),
-                    fc::i18n::Tr(L"FluidCursor system UI overlay installation failed"), MB_OK | MB_ICONERROR);
-        return 1;
+
+        // Only replace the executable when copying from outside the install directory.
+        bool copied = false;
+        for (int attempt = 0; attempt < 10; ++attempt) {
+            if (CopyFileW(srcExe.c_str(), targetExe.c_str(), FALSE)) {
+                copied = true;
+                break;
+            }
+            Sleep(250);
+        }
+        if (!copied) {
+            MessageBoxW(nullptr, fc::i18n::Tr(L"Could not copy FluidCursor.exe to Program Files\\FluidCursor. Close the running instance and retry."),
+                        fc::i18n::Tr(L"FluidCursor system UI overlay installation failed"), MB_OK | MB_ICONERROR);
+            return 1;
+        }
+
+        // Also sync locale JSON files alongside the installed executable when present.
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        fs::path srcLocales = fs::path(DirOfPath(srcExe)) / L"locales";
+        if (fs::is_directory(srcLocales, ec)) {
+            fs::path dstLocales = fs::path(installDir) / L"locales";
+            fs::create_directories(dstLocales, ec);
+            for (const auto& entry : fs::directory_iterator(srcLocales, ec)) {
+                if (entry.is_regular_file(ec) && entry.path().extension() == L".json") {
+                    CopyFileW(entry.path().c_str(), (dstLocales / entry.path().filename()).c_str(), FALSE);
+                }
+            }
+        }
     }
 
-    // 1. Embed uiAccess="true" manifest directly via pure Win32 Resource API (ZERO Windows SDK / mt.exe needed!)
-    if (!EmbedUIAccessManifestInExe(targetExe)) {
-        MessageBoxW(nullptr, fc::i18n::Tr(L"Could not write the UIAccess manifest. Check whether antivirus blocked writing to Program Files."),
-                    fc::i18n::Tr(L"FluidCursor system UI overlay installation failed"), MB_OK | MB_ICONERROR);
-        return 2;
-    }
-
-    // 2. Create/reuse local-only self-signed code signing certificate & sign targetExe
-    std::wstring psScript =
-        L"$ErrorActionPreference = 'Stop'\r\n"
-        L"$target = '" + targetExe + L"'\r\n"
-        L"$subject = 'CN=FluidCursor Local UIAccess'\r\n"
-        L"$cert = Get-ChildItem Cert:\\LocalMachine\\My | Where-Object { $_.Subject -eq $subject } | Select-Object -First 1\r\n"
-        L"if (-not $cert) {\r\n"
-        L"  $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject $subject "
-        L"-CertStoreLocation 'Cert:\\LocalMachine\\My' -KeyAlgorithm RSA -KeyLength 2048 "
-        L"-HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(5)\r\n"
-        L"}\r\n"
-        L"$cer = Join-Path $env:TEMP 'FluidCursor_LocalUIAccess.cer'\r\n"
-        L"Export-Certificate -Cert $cert -FilePath $cer -Force | Out-Null\r\n"
-        L"Import-Certificate -FilePath $cer -CertStoreLocation 'Cert:\\LocalMachine\\Root' | Out-Null\r\n"
-        L"Import-Certificate -FilePath $cer -CertStoreLocation 'Cert:\\LocalMachine\\TrustedPublisher' | Out-Null\r\n"
-        L"Remove-Item $cer -Force -ErrorAction SilentlyContinue\r\n"
-        L"$sig = Set-AuthenticodeSignature -FilePath $target -Certificate $cert -HashAlgorithm SHA256\r\n"
-        L"if ($sig.Status -ne 'Valid') { throw ('Signature status: ' + $sig.Status) }\r\n";
-
-    DWORD psExit = 1;
-    if (!RunHiddenPowerShellScript(psScript, psExit) || psExit != 0) {
+    if (!ConfigureUIAccessInPlace(targetExe)) {
         MessageBoxW(nullptr, fc::i18n::Tr(L"Could not create or use the local self-signed certificate. Check whether PowerShell is disabled by policy."),
                     fc::i18n::Tr(L"FluidCursor system UI overlay installation failed"), MB_OK | MB_ICONERROR);
         return 3;
     }
 
-    // 3. Keep AutoStart pointing at the installed UIAccess binary if user had AutoStart enabled
+    // Keep AutoStart pointing at the installed UIAccess binary if user had AutoStart enabled
     if (hadAutoStart) {
         HKEY hKey = nullptr;
         if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0, KEY_SET_VALUE, &hKey) == ERROR_SUCCESS) {
@@ -325,8 +546,27 @@ int UIAccessInstaller::RunElevatedInstall(const std::wstring& sourceExePath, DWO
         }
     }
 
-    // 4. Launch installed UIAccess binary cleanly (and open Settings so user immediately sees "已启用"!)
-    LaunchNonElevatedFromElevated(targetExe, L"--settings");
+    // Launch installed UIAccess binary cleanly (and open Settings so user immediately sees "Enabled"!)
+    LaunchNonElevatedViaExplorer(targetExe, true);
+    return 0;
+}
+
+int UIAccessInstaller::RunElevatedDisableInPlace(const std::wstring& targetExePath, DWORD callerPid) {
+    StopRunningFluidCursorInstances(callerPid);
+    Sleep(250);
+
+    std::wstring targetExe = targetExePath;
+    if (targetExe.empty()) {
+        targetExe = GetProgramFilesInstallDir() + L"\\FluidCursor.exe";
+    }
+
+    if (!DisableUIAccessInPlace(targetExe)) {
+        MessageBoxW(nullptr, fc::i18n::Tr(L"Could not write the UIAccess manifest. Check whether antivirus blocked writing to Program Files."),
+                    fc::i18n::Tr(L"Disable system UI overlay"), MB_OK | MB_ICONERROR);
+        return 2;
+    }
+
+    LaunchNonElevatedViaExplorer(targetExe, true);
     return 0;
 }
 
@@ -335,9 +575,10 @@ int UIAccessInstaller::RunElevatedUninstall(DWORD callerPid) {
     Sleep(300);
 
     const std::wstring installDir = GetProgramFilesInstallDir();
+    std::wstring escapedDir = EscapePsSingleQuoted(installDir);
     std::wstring psScript =
         L"$ErrorActionPreference = 'SilentlyContinue'\r\n"
-        L"$dir = '" + installDir + L"'\r\n"
+        L"$dir = '" + escapedDir + L"'\r\n"
         L"if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }\r\n"
         L"$subject = 'CN=FluidCursor Local UIAccess'\r\n"
         L"foreach ($store in @('Cert:\\LocalMachine\\My', 'Cert:\\LocalMachine\\Root', 'Cert:\\LocalMachine\\TrustedPublisher')) {\r\n"

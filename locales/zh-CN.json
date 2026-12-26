@@ -228,5 +228,7 @@
   "Skin offset X": "皮肤水平偏移",
   "Skin offset Y": "皮肤垂直偏移",
   "Shift custom PNG/skin click point horizontally": "手动微调自定义 PNG 或光标皮肤的点击落点水平偏移",
-  "Shift custom PNG/skin click point vertically": "手动微调自定义 PNG 或光标皮肤的点击落点垂直偏移"
+  "Shift custom PNG/skin click point vertically": "手动微调自定义 PNG 或光标皮肤的点击落点垂直偏移",
+  "Disable system UI overlay": "关闭系统界面覆盖",
+  "The system UI overlay (UIAccess) is active.\n\nClick Yes to disable UIAccess and remove its locally trusted self-signed certificate (FluidCursor stays installed; uninstall anytime from Windows Settings > Apps).": "当前正在运行系统界面覆盖 (UIAccess)。\n\n点击“是”将关闭 UIAccess 并清除本机自签名证书（保留 FluidCursor 安装；如需卸载可在 Windows 设置 → 应用中随时卸载）。"
 }

@@ -228,5 +228,7 @@
   "Skin offset X": "Skin-Versatz X",
   "Skin offset Y": "Skin-Versatz Y",
   "Shift custom PNG/skin click point horizontally": "Klickpunkt eigener PNG-/Skin-Zeiger horizontal verschieben",
-  "Shift custom PNG/skin click point vertically": "Klickpunkt eigener PNG-/Skin-Zeiger vertikal verschieben"
+  "Shift custom PNG/skin click point vertically": "Klickpunkt eigener PNG-/Skin-Zeiger vertikal verschieben",
+  "Disable system UI overlay": "System-UI-Overlay deaktivieren",
+  "The system UI overlay (UIAccess) is active.\n\nClick Yes to disable UIAccess and remove its locally trusted self-signed certificate (FluidCursor stays installed; uninstall anytime from Windows Settings > Apps).": "Das System-UI-Overlay (UIAccess) ist aktiv.\n\nKlicke auf Ja, um UIAccess zu deaktivieren und das lokal vertrauenswürdige Zertifikat zu entfernen (FluidCursor bleibt installiert; Deinstallation jederzeit unter Windows-Einstellungen > Apps)."
 }

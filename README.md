@@ -56,7 +56,8 @@ A lightweight, ultra-smooth desktop cursor overlay built with **C++23 and 2D sig
 ## Quick Start
 
 1. Download the package for your OS from [GitHub Releases](https://github.com/lyfiiu/FluidCursor/releases/latest):
-   - **Windows 10/11 (x64)**: Download `FluidCursor-win64-portable.zip`, extract, and run `FluidCursor.exe`.
+   - **Windows 10/11 (x64) — Installer (Recommended)**: Download and run `FluidCursor-win64-setup.exe`. Installs cleanly to `Program Files\FluidCursor` with Start Menu integration, optional UIAccess system overlay, standard Windows **Settings → Apps** uninstallation, and **one-click automatic in-app upgrades** (preserves your settings in `%APPDATA%\FluidCursor\config.json`).
+   - **Windows 10/11 (x64) — Portable**: Download `FluidCursor-win64-portable.zip`, extract, and run `FluidCursor.exe` (also supports in-place upgrades).
    - **macOS 14+ (Apple Silicon & Intel)**: Download `FluidCursor-macos-universal.zip`, extract, and open `FluidCursor.app` (details in [macos/README.md](macos/README.md)).
 2. Double-click the system tray icon (or press **`Ctrl + Alt + S`**) to open Settings; right-click for quick switching.
 3. Global shortcuts:
@@ -148,7 +149,13 @@ Requires Visual Studio 2022 (*Desktop development with C++*) and Windows 10/11 S
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-Outputs `build\FluidCursor.exe`. Run the localization and layout audit (all 8 languages × 4 DPIs):
+Outputs `build\FluidCursor.exe`. To also package the Windows installer (`dist\FluidCursor-win64-setup.exe`, requires Inno Setup 6):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build_installer.ps1
+```
+
+Run the localization and layout audit (all 8 languages × 4 DPIs):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\test_localization.ps1

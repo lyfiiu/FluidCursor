@@ -228,5 +228,7 @@
   "Skin offset X": "Skin offset X",
   "Skin offset Y": "Skin offset Y",
   "Shift custom PNG/skin click point horizontally": "Shift custom PNG/skin click point horizontally",
-  "Shift custom PNG/skin click point vertically": "Shift custom PNG/skin click point vertically"
+  "Shift custom PNG/skin click point vertically": "Shift custom PNG/skin click point vertically",
+  "Disable system UI overlay": "Disable system UI overlay",
+  "The system UI overlay (UIAccess) is active.\n\nClick Yes to disable UIAccess and remove its locally trusted self-signed certificate (FluidCursor stays installed; uninstall anytime from Windows Settings > Apps).": "The system UI overlay (UIAccess) is active.\n\nClick Yes to disable UIAccess and remove its locally trusted self-signed certificate (FluidCursor stays installed; uninstall anytime from Windows Settings > Apps)."
 }
