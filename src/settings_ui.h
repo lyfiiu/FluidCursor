@@ -53,7 +53,6 @@ public:
     bool IsOpen() const { return hwnd_ != nullptr && IsWindow(hwnd_); }
     HWND Handle() const { return hwnd_; }
 
-private:
     enum class HitKind {
         None,
         NavTab,
@@ -76,7 +75,12 @@ private:
         RECT rect{};
         std::wstring tooltip;
     };
+    struct LanguageOption {
+        std::string id;
+        std::wstring label;
+    };
 
+private:
     static LRESULT CALLBACK StaticWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
     LRESULT WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
@@ -98,6 +102,13 @@ private:
     bool HandleHotkeyCaptureKey(WPARAM vk);
     void NotifyConfigChanged(bool saveToDisk, bool syncPreset);
     void UpdateHover(int x, int y);
+    std::vector<LanguageOption> LanguageOptions() const;
+    RECT LanguagePopupBounds(int width, int height);
+    RECT LanguagePopupItemRect(int width, int height, size_t optionIndex);
+    void OpenLanguagePopup();
+    void CloseLanguagePopup();
+    void SelectLanguageOption(size_t optionIndex);
+    void MoveLanguagePopupFocus(int delta);
     void SetTooltipText(const std::wstring& text, const RECT& area);
     void RequestRepaint();
 
@@ -115,9 +126,14 @@ private:
     int hoverIndex_ = -1;
     int activeSliderId_ = -1;
     int pressedIndex_ = -1;
+    bool languagePopupOpen_ = false;
+    int languagePopupHover_ = -1;
+    int languagePopupFocus_ = 0;
+    int languagePopupScroll_ = 0;
     int capturingHotkeyId_ = -1; // -1 = none, 0 = toggleHotkey, 1 = settingsHotkey
     bool hotkeyConflict_[2]{ false, false };
     bool trackingMouse_ = false;
+    POINT tooltipAnchor_{};
     std::wstring lastTooltipText_;
 
     SettingsCallbacks callbacks_{};

@@ -5,6 +5,7 @@
 #include <commdlg.h>
 #include <dwmapi.h>
 #include <objidl.h>
+#include <uxtheme.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -17,6 +18,8 @@ using std::max;
 }
 #include <gdiplus.h>
 
+#pragma comment(lib, "uxtheme.lib")
+
 namespace fc {
 
 namespace {
@@ -24,7 +27,53 @@ namespace {
 constexpr wchar_t kSettingsClassName[] = L"FluidCursorSettingsWindowClass";
 constexpr int kClientWDip = 740;
 constexpr int kClientHDip = 620;
-constexpr int kRailWDip   = 172;
+// Keep the narrow rail wide enough for its right-facing language control.
+// The original 172-DIP rail left only 13 DIP between the button and divider.
+constexpr int kRailWDip   = 212;
+constexpr RECT kLanguageAnchorDip{ 12, 383, 160, 423 };
+constexpr int kLanguagePopupPadDip = 4;
+constexpr int kLanguagePopupHeaderDip = 0;
+constexpr int kLanguagePopupHeaderGapDip = 0;
+constexpr int kLanguagePopupRowDip = 30;
+constexpr int kLanguagePopupGapDip = 2;
+constexpr int kLanguagePopupSepHDip = 1;
+constexpr int kLanguagePopupMaxRows = 11;
+constexpr int kLanguagePopupWidthDip = 116;
+
+struct LanguagePopupMetrics {
+    int pad;
+    int headerHeight;
+    int headerGap;
+    int rowHeight;
+    int rowGap;
+    int separatorHeight;
+    int listStep;
+    int border;
+    int shadowOffset;
+    int margin;
+    int labelInset;
+    int checkWidth;
+    int viewportMaxDip;
+    int surfaceMaxDip;
+    int scrollTrackDip;
+    int rightGapDip;
+};
+LanguagePopupMetrics GetLanguagePopupMetrics(float scale);
+int LanguagePopupViewport(const std::vector<SettingsUI::LanguageOption>& options, int width, int height,
+                          const RECT& anchor, const LanguagePopupMetrics& m);
+RECT LanguagePopupSurface(const std::vector<SettingsUI::LanguageOption>& options, int width, int height,
+                          const RECT& anchor, const LanguagePopupMetrics& m);
+int LanguagePopupViewportHeight(const std::vector<SettingsUI::LanguageOption>& options, int width, int height,
+                                const RECT& anchor, const LanguagePopupMetrics& m);
+int LanguagePopupScrollbarHeight(const std::vector<SettingsUI::LanguageOption>& options, int width, int height,
+                                 const RECT& anchor, const LanguagePopupMetrics& m);
+RECT PopupVisibleRow(const std::vector<SettingsUI::LanguageOption>& options, int width, int height,
+                     const RECT& anchor, const LanguagePopupMetrics& m, const RECT& surface,
+                     size_t index, int scrollTop);
+int PopupHitRow(const std::vector<SettingsUI::LanguageOption>& options, int width, int height,
+                const RECT& anchor, const LanguagePopupMetrics& m, const RECT& surface,
+                int scrollTop, const POINT& pt);
+RECT LanguagePopupAnchorHere(const std::vector<SettingsUI::HitItem>& items, UINT dpi);
 
 constexpr ThemePreset kPresetOrder[6] = {
     ThemePreset::Skydive,
@@ -122,6 +171,7 @@ struct Palette {
     Gdiplus::Color toggleThumb;
     Gdiplus::Color success;
     Gdiplus::Color successSoft;
+    Gdiplus::Color popupShadow;
     COLORREF captionColorRef;
 };
 
@@ -148,6 +198,7 @@ Palette MakePalette(bool dark) {
             Gdiplus::Color(255, 248, 250, 252), // toggleThumb
             Gdiplus::Color(255, 34, 197, 94),   // success
             Gdiplus::Color(36, 34, 197, 94),    // successSoft
+            Gdiplus::Color(130, 0, 0, 0),       // floating panel shadow
             RGB(18, 21, 28)
         };
     }
@@ -172,6 +223,7 @@ Palette MakePalette(bool dark) {
         Gdiplus::Color(255, 255, 255, 255), // toggleThumb
         Gdiplus::Color(255, 22, 163, 74),   // success
         Gdiplus::Color(28, 22, 163, 74),    // successSoft
+        Gdiplus::Color(72, 15, 23, 42),     // floating panel shadow
         RGB(239, 243, 249)
     };
 }
@@ -640,6 +692,10 @@ void SettingsUI::ApplyWindowTheme() {
     const Palette pal = MakePalette(darkMode_);
     COLORREF cap = pal.captionColorRef;
     DwmSetWindowAttribute(hwnd_, 35, &cap, sizeof(cap)); // DWMWA_CAPTION_COLOR (Win11+)
+    if (tooltipHwnd_) {
+        SetWindowTheme(tooltipHwnd_, darkMode_ ? L"DarkMode_Explorer" : nullptr, nullptr);
+        DwmSetWindowAttribute(tooltipHwnd_, 20, &useDark, sizeof(useDark));
+    }
 }
 
 void SettingsUI::ShowOrFocus(
@@ -805,8 +861,9 @@ void SettingsUI::RequestRepaint() {
 
 void SettingsUI::SetTooltipText(const std::wstring& text, const RECT& area) {
     if (!tooltipHwnd_) return;
-    if (text == lastTooltipText_) return;
+    if (text == lastTooltipText_ && (text.empty() || (area.left == tooltipAnchor_.x && area.top == tooltipAnchor_.y))) return;
     lastTooltipText_ = text;
+    tooltipAnchor_ = { area.left, area.top };
 
     TOOLINFOW ti{};
     ti.cbSize = sizeof(ti);
@@ -1182,7 +1239,7 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
         Gdiplus::SolidBrush canvasBr(pal.canvasBg);
         g.FillRectangle(&canvasBr, 0, 0, W, H);
         Gdiplus::SolidBrush railBr(pal.railBg);
-        g.FillRectangle(&railBr, 0, 0, S(kRailWDip), H);
+        g.FillRectangle(&railBr, 0, 0, S(kRailWDip) - 1, H);
         Gdiplus::Pen divPen(pal.railDivider, 1.0f);
         g.DrawLine(&divPen, static_cast<float>(S(kRailWDip)), 0.0f, static_cast<float>(S(kRailWDip)), static_cast<float>(H));
 
@@ -1709,8 +1766,29 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
                 break;
             }
 
-            case HitKind::ActionButton: {
-                const bool isPrimary = (item.id == ACT_UIACCESS);
+    case HitKind::ActionButton: {
+        const bool isPrimary = (item.id == ACT_UIACCESS);
+        if (item.id == ACT_LANGUAGE) {
+            Gdiplus::SolidBrush bg(languagePopupOpen_ ? pal.tileHover : pal.tileBg);
+            FillRoundRect(g, bg, x, y, w, h, Sf(8.0f));
+            Gdiplus::Pen bd(languagePopupOpen_ ? pal.accentBorder : pal.tileBorder, 1.0f);
+            DrawRoundRect(g, bd, x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, Sf(8.0f));
+            const wchar_t* label = fc::i18n::Tr(L"Language");
+            Gdiplus::SolidBrush tBr(languagePopupOpen_ || isHover ? pal.textPrimary : pal.textSecondary);
+            drawText(label, -1, &fBody, Gdiplus::RectF(x + Sf(8.0f), y, w - Sf(48.0f), h), &sfLeft, &tBr);
+            Gdiplus::Pen arrow(languagePopupOpen_ ? pal.accent : pal.textSecondary, Sf(1.7f));
+            arrow.SetLineCap(Gdiplus::LineCapRound, Gdiplus::LineCapRound, Gdiplus::DashCapRound);
+            arrow.SetLineJoin(Gdiplus::LineJoinRound);
+            const float cy = y + h * 0.5f;
+            const float tailX = x + w - Sf(20.0f);
+            const float tipX = x + w - Sf(6.0f);
+            Gdiplus::PointF shaft[] = { { tailX, cy }, { tipX, cy } };
+            Gdiplus::PointF wings[] = { { tipX - Sf(4.5f), cy - Sf(4.5f) }, { tipX, cy },
+                                        { tipX - Sf(4.5f), cy + Sf(4.5f) } };
+            g.DrawLines(&arrow, shaft, static_cast<INT>(std::size(shaft)));
+            g.DrawLines(&arrow, wings, static_cast<INT>(std::size(wings)));
+            break;
+        }
                 if (isPrimary) {
                     Gdiplus::Color fillC = currentUIAccess_
                         ? (isHover ? pal.tileHover : pal.tileBg)
@@ -1732,12 +1810,6 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
                     else if (item.id == ACT_OPEN_CONFIG) txt = fc::i18n::Tr(L"Open config file");
                     else if (item.id == ACT_RESTORE_CURSOR) txt = fc::i18n::Tr(L"Restore cursors");
                     else if (item.id == ACT_CHECK_UPDATES) txt = fc::i18n::Tr(L"Check for updates");
-                    std::wstring languageText;
-                    if (item.id == ACT_LANGUAGE) {
-                        auto id = std::wstring(currentCfg_.language.begin(), currentCfg_.language.end());
-                        languageText = std::wstring(fc::i18n::Tr(L"Language")) + L": " + (id == L"auto" ? fc::i18n::Tr(L"System language") : fc::i18n::LanguageName(id)) + L" \u25BE";
-                        txt = languageText.c_str();
-                    }
                     Gdiplus::SolidBrush tBr(isHover ? pal.textPrimary : pal.textSecondary);
                     drawText(txt, -1, &fBody,
                         Gdiplus::RectF(x + Sf(12.0f), y, w - Sf(20.0f), h), &sfLeft, &tBr);
@@ -1747,6 +1819,128 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
 
             default:
                 break;
+            }
+        }
+
+        if (languagePopupOpen_) {
+            const auto options = LanguageOptions();
+            const RECT popup = LanguagePopupBounds(W, H);
+            const LanguagePopupMetrics m = GetLanguagePopupMetrics(Sf(1.0f));
+            const RECT anchor = LanguagePopupAnchorHere(hitItems_, dpi_);
+            const float popupX = static_cast<float>(popup.left);
+            const float popupY = static_cast<float>(popup.top);
+            const float popupW = static_cast<float>(popup.right - popup.left);
+            const float popupH = static_cast<float>(popup.bottom - popup.top);
+            const float radius = Sf(10.0f);
+            for (int layer = 2; layer >= 1; --layer) {
+                const float spread = Sf(layer * 2.0f);
+                const auto alpha = static_cast<BYTE>(pal.popupShadow.GetA() / 3);
+                Gdiplus::SolidBrush shadow(Gdiplus::Color(alpha, 0, 0, 0));
+                FillRoundRect(g, shadow, popupX - spread * 0.5f + Sf(1.5f), popupY - spread * 0.5f + Sf(2.0f),
+                              popupW + spread, popupH + spread, radius + spread * 0.5f);
+            }
+            Gdiplus::SolidBrush popupBr(pal.cardBg);
+            FillRoundRect(g, popupBr, popupX, popupY, popupW, popupH, radius);
+            Gdiplus::Pen popupPen(pal.tileBorder, static_cast<float>(m.border));
+            DrawRoundRect(g, popupPen, popupX + m.border * 0.5f, popupY + m.border * 0.5f,
+                          popupW - m.border, popupH - m.border, radius);
+
+            const int contentTop = popup.top + m.pad + m.headerHeight + m.headerGap;
+            const int contentHeight = LanguagePopupViewportHeight(options, W, H, anchor, m) + m.listStep;
+            Gdiplus::GraphicsState clipped = g.Save();
+            g.SetClip(Gdiplus::RectF(popupX, static_cast<float>(contentTop), popupW, static_cast<float>(contentHeight)),
+                      Gdiplus::CombineModeReplace);
+            for (size_t i = 0; i < options.size(); ++i) {
+                const RECT ir = PopupVisibleRow(options, W, H, anchor, m, popup, i, languagePopupScroll_);
+                if (IsRectEmpty(&ir)) continue;
+                const bool selected = options[i].id == currentCfg_.language;
+                const bool focused = languagePopupHover_ >= 0
+                    ? static_cast<int>(i) == languagePopupHover_
+                    : static_cast<int>(i) == languagePopupFocus_;
+                const float rowX = static_cast<float>(ir.left);
+                const float rowY = static_cast<float>(ir.top);
+                const float rowW = static_cast<float>(ir.right - ir.left);
+                const float rowH = static_cast<float>(ir.bottom - ir.top);
+                if (selected) {
+                    Gdiplus::SolidBrush rowBr(pal.tileHover);
+                    FillRoundRect(g, rowBr, rowX, rowY, rowW, rowH, Sf(6.0f));
+                    Gdiplus::Pen rowPen(pal.accentBorder, Sf(1.6f));
+                    DrawRoundRect(g, rowPen, rowX + Sf(0.8f), rowY + Sf(0.8f),
+                                  rowW - Sf(1.6f), rowH - Sf(1.6f), Sf(6.0f));
+                } else if (focused) {
+                    Gdiplus::SolidBrush rowBr(pal.tileBg);
+                    FillRoundRect(g, rowBr, rowX, rowY, rowW, rowH, Sf(6.0f));
+                    Gdiplus::Pen rowPen(pal.tileBorder, Sf(1.0f));
+                    DrawRoundRect(g, rowPen, rowX + Sf(0.5f), rowY + Sf(0.5f),
+                                  rowW - Sf(1.0f), rowH - Sf(1.0f), Sf(6.0f));
+                }
+                Gdiplus::SolidBrush textBr(selected ? pal.accent : (focused ? pal.textPrimary : pal.textSecondary));
+                const float textW = rowW - m.labelInset - m.margin - m.border;
+                const float textY = rowY + m.rowGap * 0.5f;
+                const float textH = rowH - m.rowGap;
+                const Gdiplus::RectF labelRect(rowX + m.labelInset, textY, textW, textH);
+                if (!selected) {
+                    drawText(options[i].label.c_str(), -1, &fBody, labelRect, &sfLeft, &textBr);
+                } else {
+                    Gdiplus::FontFamily family;
+                    fBody.GetFamily(&family);
+                    const float minimum = std::min(fBody.GetSize(), Sf(10.0f));
+                    Gdiplus::StringFormat fitted;
+                    fitted.SetAlignment(sfLeft.GetAlignment());
+                    fitted.SetLineAlignment(sfLeft.GetLineAlignment());
+                    fitted.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
+                    fitted.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap | Gdiplus::StringFormatFlagsLineLimit);
+                    const INT count = static_cast<INT>(wcslen(options[i].label.c_str()));
+                    auto sizeToFit = [&](float pointSize, Gdiplus::RectF& measured, int& chars, int& lines) {
+                        Gdiplus::Font candidate(&family, pointSize, fBody.GetStyle(), fBody.GetUnit());
+                        const Gdiplus::RectF probe(0.0f, 0.0f, 16384.0f, textH);
+                        g.MeasureString(options[i].label.c_str(), count, &candidate, probe, &fitted, &measured, &chars, &lines);
+                        return chars >= count && measured.Width <= textW - 0.5f && measured.Height <= textH + 0.5f;
+                    };
+                    float pointSize = fBody.GetSize();
+                    Gdiplus::RectF measured{};
+                    int chars = 0, lines = 0;
+                    bool fits = sizeToFit(pointSize, measured, chars, lines);
+                    while (!fits && pointSize > minimum) {
+                        pointSize = std::max(minimum, pointSize - 0.5f);
+                        fits = sizeToFit(pointSize, measured, chars, lines);
+                    }
+                    Gdiplus::Font candidate(&family, fits ? pointSize : minimum, fBody.GetStyle(), fBody.GetUnit());
+                    g.MeasureString(options[i].label.c_str(), count, &candidate, labelRect, &fitted, &measured, &chars, &lines);
+                    if (audit) {
+                        audit(options[i].label, { measured.X, measured.Y, measured.Width, measured.Height },
+                              fits && chars >= count && measured.Width > 0 && measured.Height > 0 && lines <= 1);
+                    }
+                    g.DrawString(options[i].label.c_str(), count, &candidate, labelRect, &fitted, &textBr);
+                }
+                if (selected) {
+                    const float checkX = rowX + rowW - m.margin - m.border - m.checkWidth;
+                    const float checkMidY = rowY + rowH * 0.5f;
+                    Gdiplus::PointF check[] = {
+                        { checkX + Sf(3.0f), checkMidY },
+                        { checkX + Sf(6.5f), checkMidY + Sf(3.5f) },
+                        { checkX + Sf(12.5f), checkMidY - Sf(4.0f) }
+                    };
+                    Gdiplus::Pen checkPen(pal.accent, Sf(1.8f));
+                    checkPen.SetLineCap(Gdiplus::LineCapRound, Gdiplus::LineCapRound, Gdiplus::DashCapRound);
+                    g.DrawLines(&checkPen, check, 3);
+                }
+            }
+            g.Restore(clipped);
+            const int maxScroll = std::max(0, static_cast<int>(options.size()) * m.listStep - contentHeight);
+            if (maxScroll > 0) {
+                const RECT rail = { popup.right - m.scrollTrackDip, popup.top + m.pad + m.headerHeight + m.headerGap,
+                                    popup.right - m.border, popup.bottom - m.pad };
+                const int railHeight = rail.bottom - rail.top;
+                const int thumbHeight = std::min(railHeight, LanguagePopupScrollbarHeight(options, W, H, anchor, m));
+                const int thumbY = rail.top + static_cast<int>((railHeight - thumbHeight) *
+                    std::clamp(languagePopupScroll_, 0, maxScroll) / std::max(1, maxScroll));
+                Gdiplus::SolidBrush railBg(pal.railDivider);
+                FillRoundRect(g, railBg, static_cast<float>(rail.left), static_cast<float>(rail.top),
+                              static_cast<float>(rail.right - rail.left), static_cast<float>(railHeight), Sf(2.0f));
+                Gdiplus::SolidBrush thumbBg(pal.textMuted);
+                FillRoundRect(g, thumbBg, static_cast<float>(rail.left), static_cast<float>(thumbY),
+                              static_cast<float>(rail.right - rail.left), static_cast<float>(thumbHeight), Sf(2.0f));
             }
         }
     }
@@ -2048,32 +2242,7 @@ void SettingsUI::HandleClick(const HitItem& item) {
 
     case HitKind::ActionButton:
         if (item.id == ACT_LANGUAGE) {
-            HMENU menu = CreatePopupMenu();
-            if (!menu) break;
-            AppendMenuW(menu, MF_STRING | (currentCfg_.language == "auto" ? MF_CHECKED : 0), 1, fc::i18n::Tr(L"System language"));
-            AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-            const auto& ids = fc::i18n::languages;
-            for (size_t i = 0; i < ids.size(); ++i) {
-                std::string code;
-                for (wchar_t ch : ids[i]) code.push_back(static_cast<char>(ch));
-                AppendMenuW(menu, MF_STRING | (currentCfg_.language == code ? MF_CHECKED : 0), static_cast<UINT_PTR>(i + 2), fc::i18n::LanguageName(ids[i]).c_str());
-            }
-            POINT popup{ item.rect.left, item.rect.bottom };
-            ClientToScreen(hwnd_, &popup);
-            UINT cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, popup.x, popup.y, 0, hwnd_, nullptr);
-            DestroyMenu(menu);
-            if (cmd == 1 || (cmd >= 2 && cmd - 2 < ids.size())) {
-                currentCfg_.language = "auto";
-                if (cmd >= 2) { currentCfg_.language.clear(); for (wchar_t ch : ids[cmd-2]) currentCfg_.language.push_back(static_cast<char>(ch)); }
-                fc::i18n::Select(currentCfg_.language);
-                NotifyConfigChanged(true, false);
-                const std::wstring title = std::wstring(L"FluidCursor v") + kAppVersionW + fc::i18n::Tr(L" Settings");
-                SetWindowTextW(hwnd_, title.c_str());
-                hoverIndex_ = -1;
-                RebuildLayout();
-                SetTooltipText(L"", {});
-                RequestRepaint();
-            }
+            OpenLanguagePopup();
         }
         else if (item.id == ACT_RESET_DEFAULTS && callbacks_.onResetDefaults) callbacks_.onResetDefaults();
         else if (item.id == ACT_OPEN_CONFIG && callbacks_.onOpenConfigFile) callbacks_.onOpenConfigFile();
@@ -2107,6 +2276,277 @@ void SettingsUI::UpdateHover(int x, int y) {
     }
 }
 
+std::vector<SettingsUI::LanguageOption> SettingsUI::LanguageOptions() const {
+    std::vector<LanguageOption> options;
+    options.push_back({ "auto", fc::i18n::Tr(L"System language") });
+    for (const auto& id : fc::i18n::languages) {
+        std::string code;
+        for (wchar_t ch : id) code.push_back(static_cast<char>(ch));
+        options.push_back({ code, fc::i18n::LanguageName(id) });
+    }
+    return options;
+}
+
+namespace {
+
+// Visible rect intersected with the viewport, never a hidden list item's rect.
+RECT VisiblePopupItem(const RECT& viewport, RECT item) {
+    const bool visible = item.right > item.left && item.bottom > item.top &&
+                         item.right > viewport.left && item.left < viewport.right &&
+                         item.bottom > viewport.top && item.top < viewport.bottom;
+    if (visible) {
+        item.left = std::max(item.left, viewport.left);
+        item.top = std::max(item.top, viewport.top);
+        item.right = std::min(item.right, viewport.right);
+        item.bottom = std::min(item.bottom, viewport.bottom);
+    } else {
+        item = {};
+    }
+    return item;
+}
+
+RECT LanguagePopupAnchorHere(const std::vector<SettingsUI::HitItem>& items, UINT dpi) {
+    for (const auto& item : items) {
+        if (item.kind == SettingsUI::HitKind::ActionButton && item.id == ACT_LANGUAGE) return item.rect;
+    }
+    // Keep the pixel rounding identical to the rail anchor at every DPI.
+    const auto snap = [dpi](int x) { return MulDiv(x, static_cast<int>(dpi), 96); };
+    return { snap(kLanguageAnchorDip.left), snap(kLanguageAnchorDip.top),
+             snap(kLanguageAnchorDip.right), snap(kLanguageAnchorDip.bottom) };
+}
+
+LanguagePopupMetrics GetLanguagePopupMetrics(float scale) {
+    const auto px = [scale](int dip) { return std::max(1, static_cast<int>(std::lround(dip * scale))); };
+    const int pad = px(kLanguagePopupPadDip);
+    const int headerHeight = 0;
+    const int headerGap = 0;
+    const int rowHeight = std::max(px(kLanguagePopupRowDip), static_cast<int>(std::ceil(12.0f * scale)));
+    const int rowGap = px(kLanguagePopupGapDip);
+    const int separatorHeight = px(kLanguagePopupSepHDip);
+    const int margin = px(2);
+    const int labelInset = px(6);
+    const int checkWidth = px(14);
+    const int scrollTrackDip = px(3);
+    const int rightGapDip = px(6);
+    return { pad, headerHeight, headerGap, rowHeight, rowGap, separatorHeight,
+             rowHeight + std::max(rowGap, separatorHeight), px(1), px(6),
+             margin, labelInset, checkWidth, kClientHDip - 2 * kLanguagePopupPadDip,
+             kLanguagePopupWidthDip, scrollTrackDip, rightGapDip };
+}
+
+// Logical bounds are independent of the placement rule at the current DPI.
+// Keep one viewport budget for paint, measurement, hit testing and wheel/key scroll.
+int LanguagePopupViewport(const std::vector<SettingsUI::LanguageOption>& options, int width, int height,
+                          const RECT& anchor, const LanguagePopupMetrics& m) {
+    (void)width;
+    (void)anchor;
+    const float scale = static_cast<float>(m.pad) / static_cast<float>(kLanguagePopupPadDip);
+    const int dpiHeight = std::max(m.headerHeight + m.headerGap + m.rowHeight,
+                                   static_cast<int>(lround(m.viewportMaxDip * scale)) - m.shadowOffset);
+    const int heightCap = std::min(std::max(0, height - m.pad * 2 - m.shadowOffset), dpiHeight);
+    const int maximumByHeight = (heightCap - m.pad * 2 - m.listStep) / m.listStep;
+    const int maxRows = std::min(kLanguagePopupMaxRows, std::max(0, maximumByHeight));
+    const int rows = std::clamp(static_cast<int>(options.size()) - 1, 0, maxRows);
+    return rows * m.listStep;
+}
+
+RECT LanguagePopupSurface(const std::vector<SettingsUI::LanguageOption>& options,
+                          int width, int height, const RECT& anchor,
+                          const LanguagePopupMetrics& m) {
+    const int topLimit = m.pad + m.shadowOffset;
+    const int smallestHeight = m.pad * 2 + m.listStep;
+    const float scale = static_cast<float>(m.pad) / static_cast<float>(kLanguagePopupPadDip);
+    int surfaceWidth = std::clamp(static_cast<int>(std::lround(m.surfaceMaxDip * scale)),
+                                        m.checkWidth + m.labelInset + 2 * m.margin + 2 * m.pad,
+                                        std::max(m.checkWidth + m.labelInset + 2 * m.margin + 2 * m.pad,
+                                                 width - 2 * m.pad - m.shadowOffset));
+    const int surfaceHeight = std::max(0, std::min(height - m.shadowOffset - topLimit,
+        m.pad * 2 + m.listStep + LanguagePopupViewport(options, width, height, anchor, m)));
+    const int gap = m.rightGapDip;
+    const int centerY = anchor.top + (anchor.bottom - anchor.top) / 2;
+    RECT surface{ anchor.right + gap, centerY - surfaceHeight / 2, 0, 0 };
+    surface.right = surface.left + surfaceWidth;
+    surface.bottom = surface.top + surfaceHeight;
+    // If the right-side strip is exceptionally cramped, pull its left edge
+    // toward the button rather than moving the panel to the left or crossing
+    // the button. Never make a strip that cannot remain right of the button.
+    const int minimumWidth = m.border * 2 + m.rowHeight + m.scrollTrackDip;
+    if (surface.right > width) {
+        const int maxLeft = std::max<int>(anchor.right, width - minimumWidth);
+        if (maxLeft < width) {
+            const LONG newLeft = std::min<LONG>(std::max<LONG>(surface.left, anchor.right), static_cast<LONG>(maxLeft));
+            surface.left = newLeft;
+            surfaceWidth = std::max(0, std::min({ surfaceWidth,
+                                                 width - static_cast<int>(newLeft),
+                                                 width - static_cast<int>(anchor.right) }));
+            surface.right = newLeft + surfaceWidth;
+        } else {
+            const int railWidth = static_cast<int>(std::lround(kRailWDip * scale));
+            const int railsSpace = std::max(0, width - railWidth);
+            surfaceWidth = std::min(surfaceWidth, std::max(0, railsSpace - m.pad - m.shadowOffset));
+            surface.left = static_cast<LONG>(width - m.pad - m.shadowOffset - surfaceWidth);
+            surface.right = surface.left + surfaceWidth;
+        }
+    }
+    if (surface.bottom + m.shadowOffset > height) ::OffsetRect(&surface, 0, height - m.shadowOffset - surface.bottom);
+    if (surface.top < topLimit) ::OffsetRect(&surface, 0, topLimit - surface.top);
+    if (surface.top + smallestHeight > height) surface.top = std::max(0, height - smallestHeight);
+    if (surface.bottom > height && surface.top > 0) surface.top = std::max<int>(0, height - surface.bottom);
+    return surface;
+}
+
+int LanguagePopupViewportHeight(const std::vector<SettingsUI::LanguageOption>& options, int width, int height,
+                                const RECT& anchor, const LanguagePopupMetrics& m) {
+    return LanguagePopupViewport(options, width, height, anchor, m);
+}
+
+int LanguagePopupScrollbarHeight(const std::vector<SettingsUI::LanguageOption>& options, int width, int height,
+                                 const RECT& anchor, const LanguagePopupMetrics& m) {
+    const int contentHeight = LanguagePopupViewportHeight(options, width, height, anchor, m) + m.listStep;
+    const int maxScroll = std::max(0, static_cast<int>(options.size()) * m.listStep - contentHeight);
+    if (maxScroll <= 0) return contentHeight;
+    const int preferred = contentHeight * contentHeight / std::max(1, maxScroll);
+    return std::clamp(preferred, std::min(maxScroll, 2 * m.listStep), maxScroll);
+}
+
+int ClampPopupScroll(const std::vector<SettingsUI::LanguageOption>& options, int width, int height,
+                     const RECT& anchor, const LanguagePopupMetrics& m, int scrollTop) {
+    const int contentHeight = LanguagePopupViewportHeight(options, width, height, anchor, m) + m.listStep;
+    const int maxScroll = std::max(0, static_cast<int>(options.size()) * m.listStep - contentHeight);
+    return std::clamp(scrollTop, 0, maxScroll);
+}
+
+int ScrollPopupToFocus(const std::vector<SettingsUI::LanguageOption>& options, int width, int height,
+                       const RECT& anchor, const LanguagePopupMetrics& m, int focus, int scrollTop) {
+    const int contentHeight = LanguagePopupViewportHeight(options, width, height, anchor, m) + m.listStep;
+    const int maxScroll = std::max(0, static_cast<int>(options.size()) * m.listStep - contentHeight);
+    scrollTop = std::clamp(scrollTop, 0, maxScroll);
+    const int offset = std::max(0, focus) * m.listStep;
+    if (offset < scrollTop) scrollTop = offset;
+    if (offset + m.listStep > scrollTop + contentHeight) scrollTop = offset + m.listStep - contentHeight;
+    return ClampPopupScroll(options, width, height, anchor, m, scrollTop);
+}
+
+RECT PopupVisibleRow(const std::vector<SettingsUI::LanguageOption>& options, int width, int height,
+                     const RECT& anchor, const LanguagePopupMetrics& m, const RECT& surface,
+                     size_t index, int scrollTop) {
+    if (index >= options.size()) return {};
+    const int contentTop = surface.top + m.pad + m.headerHeight + m.headerGap;
+    const int contentHeight = LanguagePopupViewport(options, width, height, anchor, m) + m.listStep;
+    const int offset = static_cast<int>(index) * m.listStep - scrollTop;
+    const RECT viewport{ surface.left + m.pad, contentTop, surface.right - m.pad, contentTop + contentHeight };
+    RECT row{ viewport.left + m.margin, contentTop + offset,
+              viewport.right - m.margin, contentTop + offset + m.rowHeight };
+    return VisiblePopupItem(viewport, row);
+}
+
+int PopupHitRow(const std::vector<SettingsUI::LanguageOption>& options, int width, int height,
+                const RECT& anchor, const LanguagePopupMetrics& m, const RECT& surface, int scrollTop, const POINT& pt) {
+    if (!PtInRect(&surface, pt)) return -1;
+    for (size_t index = 0; index < options.size(); ++index) {
+        const RECT row = PopupVisibleRow(options, width, height, anchor, m, surface, index, scrollTop);
+        if (PtInRect(&row, pt)) {
+            return static_cast<int>(index);
+        }
+    }
+    return -1;
+}
+
+} // namespace
+
+RECT SettingsUI::LanguagePopupBounds(int width, int height) {
+    if (hitItems_.empty()) RebuildLayout();
+    const RECT anchor = LanguagePopupAnchorHere(hitItems_, dpi_);
+    return LanguagePopupSurface(LanguageOptions(), width, height, anchor, GetLanguagePopupMetrics(Sf(1.0f)));
+}
+
+RECT SettingsUI::LanguagePopupItemRect(int width, int height, size_t optionIndex) {
+    const auto options = LanguageOptions();
+    if (optionIndex >= options.size()) return {};
+    if (hitItems_.empty()) RebuildLayout();
+    const RECT anchor = LanguagePopupAnchorHere(hitItems_, dpi_);
+    const LanguagePopupMetrics m = GetLanguagePopupMetrics(Sf(1.0f));
+    return PopupVisibleRow(options, width, height, anchor, m,
+                           LanguagePopupSurface(options, width, height, anchor, m), optionIndex, 0);
+}
+
+void SettingsUI::OpenLanguagePopup() {
+    if (!hwnd_ || !IsWindow(hwnd_)) return;
+    if (languagePopupOpen_) {
+        CloseLanguagePopup();
+        return;
+    }
+    activeSliderId_ = -1;
+    pressedIndex_ = -1;
+    capturingHotkeyId_ = -1;
+    if (GetCapture() == hwnd_) ReleaseCapture();
+    languagePopupOpen_ = true;
+    languagePopupHover_ = -1;
+    hoverIndex_ = -1;
+    languagePopupScroll_ = 0;
+    const auto options = LanguageOptions();
+    languagePopupFocus_ = 0;
+    for (size_t i = 0; i < options.size(); ++i) {
+        if (options[i].id == currentCfg_.language) {
+            languagePopupFocus_ = static_cast<int>(i);
+            break;
+        }
+    }
+    SetTooltipText(L"", {});
+    RECT client{};
+    GetClientRect(hwnd_, &client);
+    if (hitItems_.empty()) RebuildLayout();
+    languagePopupScroll_ = ScrollPopupToFocus(options, client.right, client.bottom, LanguagePopupAnchorHere(hitItems_, dpi_),
+                                               GetLanguagePopupMetrics(Sf(1.0f)), languagePopupFocus_, 0);
+    RequestRepaint();
+}
+
+void SettingsUI::CloseLanguagePopup() {
+    if (!languagePopupOpen_) return;
+    languagePopupOpen_ = false;
+    languagePopupHover_ = -1;
+    if (hwnd_ && IsWindow(hwnd_) && IsWindowVisible(hwnd_)) {
+        SetTooltipText(L"", {});
+        POINT pt{};
+        if (GetCursorPos(&pt) && ScreenToClient(hwnd_, &pt)) {
+            UpdateHover(pt.x, pt.y);
+        } else {
+            hoverIndex_ = -1;
+        }
+    }
+    RequestRepaint();
+}
+
+void SettingsUI::SelectLanguageOption(size_t optionIndex) {
+    const auto options = LanguageOptions();
+    if (optionIndex >= options.size()) return;
+    currentCfg_.language = options[optionIndex].id;
+    fc::i18n::Select(currentCfg_.language);
+    NotifyConfigChanged(true, false);
+    const std::wstring title = std::wstring(L"FluidCursor v") + kAppVersionW + fc::i18n::Tr(L" Settings");
+    SetWindowTextW(hwnd_, title.c_str());
+    CloseLanguagePopup();
+    hoverIndex_ = -1;
+    RebuildLayout();
+    SetTooltipText(L"", {});
+    RequestRepaint();
+}
+
+void SettingsUI::MoveLanguagePopupFocus(int delta) {
+    const int count = static_cast<int>(LanguageOptions().size());
+    if (count <= 0) return;
+    languagePopupFocus_ = ((languagePopupFocus_ + delta) % count + count) % count;
+    languagePopupHover_ = -1;
+    if (hwnd_ && IsWindow(hwnd_) && IsWindowVisible(hwnd_)) {
+        const auto options = LanguageOptions();
+        RECT client{};
+        GetClientRect(hwnd_, &client);
+        languagePopupScroll_ = ScrollPopupToFocus(options, client.right, client.bottom, LanguagePopupAnchorHere(hitItems_, dpi_),
+            GetLanguagePopupMetrics(Sf(1.0f)), languagePopupFocus_, languagePopupScroll_);
+        RequestRepaint();
+    }
+}
+
 LRESULT CALLBACK SettingsUI::StaticWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     SettingsUI* self = nullptr;
     if (msg == WM_NCCREATE) {
@@ -2121,6 +2561,168 @@ LRESULT CALLBACK SettingsUI::StaticWndProc(HWND hwnd, UINT msg, WPARAM wParam, L
 }
 
 LRESULT SettingsUI::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    // The in-window popup is modal for this window. Consume activation,
+    // pointer, wheel, and dialog commands before they can reach a base control.
+    if (languagePopupOpen_ && msg != WM_PAINT && msg != WM_PRINTCLIENT &&
+        msg != WM_ERASEBKGND && msg != WM_NCCALCSIZE && msg != WM_NCHITTEST &&
+        msg != WM_NCACTIVATE && msg != WM_ACTIVATE && msg != WM_CLOSE &&
+        msg != WM_DESTROY && msg != WM_NCDESTROY) {
+        POINT pt{};
+        const UINT command = (msg == WM_SYSCOMMAND) ? static_cast<UINT>(wParam & 0xFFF0u)
+                                                    : static_cast<UINT>(wParam);
+        if (msg == WM_SYSCOMMAND) {
+            if (command == SC_CLOSE) {
+                CloseLanguagePopup();
+                return DefWindowProcW(hwnd, msg, wParam, lParam);
+            }
+            return (command == SC_SIZE || command == SC_MOVE || command == SC_MINIMIZE ||
+                    command == SC_MAXIMIZE || command == SC_RESTORE || command == SC_SCREENSAVE ||
+                    command == SC_KEYMENU) ? 0 : DefWindowProcW(hwnd, msg, wParam, lParam);
+        }
+        if (msg == WM_COMMAND && LOWORD(wParam) == IDCANCEL) {
+            CloseLanguagePopup();
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
+        }
+        if (msg == WM_SETFOCUS && GetCursorPos(&pt) && ScreenToClient(hwnd, &pt)) {
+            RECT client{};
+            GetClientRect(hwnd, &client);
+            const int row = PopupHitRow(LanguageOptions(), client.right, client.bottom,
+                LanguagePopupAnchorHere(hitItems_, dpi_), GetLanguagePopupMetrics(Sf(1.0f)),
+                LanguagePopupBounds(client.right, client.bottom), languagePopupScroll_, pt);
+            if (row != languagePopupHover_) {
+                languagePopupHover_ = row;
+                RequestRepaint();
+            }
+            return 0;
+        }
+        if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) {
+            switch (wParam) {
+            case VK_ESCAPE: if (msg == WM_KEYDOWN) CloseLanguagePopup(); break;
+            case VK_UP: if (msg == WM_KEYDOWN) MoveLanguagePopupFocus(-1); break;
+            case VK_DOWN: if (msg == WM_KEYDOWN) MoveLanguagePopupFocus(1); break;
+            case VK_F4: {
+                if (msg == WM_KEYDOWN || (GetKeyState(VK_MENU) & 0x8000) == 0) break;
+                // Alt+F4 and the taskbar close command dismiss only the
+                // transient picker. Focus must be delivered to this HWND.
+                if (GetForegroundWindow() == hwnd || GetFocus() == hwnd) {
+                    CloseLanguagePopup();
+                }
+                return 0;
+            }
+            case VK_HOME: {
+                if (msg == WM_SYSKEYDOWN) break;
+                const int count = static_cast<int>(LanguageOptions().size());
+                if (count > 0) {
+                    languagePopupFocus_ = 0;
+                    languagePopupHover_ = -1;
+                    RECT client{};
+                    GetClientRect(hwnd, &client);
+                    if (client.right > client.left && client.bottom > client.top) {
+                        languagePopupScroll_ = ScrollPopupToFocus(LanguageOptions(), client.right, client.bottom,
+                            LanguagePopupAnchorHere(hitItems_, dpi_), GetLanguagePopupMetrics(Sf(1.0f)), 0, languagePopupScroll_);
+                    }
+                    RequestRepaint();
+                }
+                break;
+            }
+            case VK_END: {
+                if (msg == WM_SYSKEYDOWN) break;
+                const int count = static_cast<int>(LanguageOptions().size());
+                if (count > 0) {
+                    languagePopupFocus_ = count - 1;
+                    languagePopupHover_ = -1;
+                    RECT client{};
+                    GetClientRect(hwnd, &client);
+                    if (client.right > client.left && client.bottom > client.top) {
+                        languagePopupScroll_ = ScrollPopupToFocus(LanguageOptions(), client.right, client.bottom,
+                            LanguagePopupAnchorHere(hitItems_, dpi_), GetLanguagePopupMetrics(Sf(1.0f)),
+                            languagePopupFocus_, languagePopupScroll_);
+                    }
+                    RequestRepaint();
+                }
+                break;
+            }
+            case VK_RETURN: {
+                if (msg == WM_SYSKEYDOWN) break;
+                const int last = static_cast<int>(LanguageOptions().size()) - 1;
+                if (!(lParam & (1LL << 30))) SelectLanguageOption(static_cast<size_t>(std::clamp(languagePopupFocus_, 0, last)));
+                break;
+            }
+            default: break;
+            }
+            return 0;
+        }
+        if (msg == WM_SETCURSOR) {
+            SetCursor(LoadCursorW(nullptr, (LOWORD(lParam) == HTCLIENT && languagePopupHover_ >= 0) ? IDC_HAND : IDC_ARROW));
+            return TRUE;
+        }
+        RECT client{};
+        GetClientRect(hwnd, &client);
+        if (msg == WM_MOUSEMOVE || msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP ||
+            msg == WM_RBUTTONDBLCLK || msg == WM_LBUTTONDBLCLK) {
+            pt = { static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam)) };
+        } else if (msg == WM_MOUSELEAVE) {
+            if (languagePopupHover_ != -1) {
+                languagePopupHover_ = -1;
+                RequestRepaint();
+            }
+            return 0;
+        } else if (msg == WM_MOUSEWHEEL) {
+            if (!ScreenToClient(hwnd, &pt)) return 0;
+            // Wheel stays disabled while the picker is modal; move only
+            // through keyboard scrolling. Returning zero consumes it without
+            // moving a range control or changing the popup scroll position.
+        } else {
+            if (!GetCursorPos(&pt) || !ScreenToClient(hwnd, &pt)) return 0;
+        }
+        const auto options = LanguageOptions();
+        const RECT popup = LanguagePopupBounds(client.right, client.bottom);
+        const RECT anchor = LanguagePopupAnchorHere(hitItems_, dpi_);
+        const LanguagePopupMetrics m = GetLanguagePopupMetrics(Sf(1.0f));
+        const int found = PopupHitRow(options, client.right, client.bottom, anchor, m, popup, languagePopupScroll_, pt);
+        const bool overPopup = PtInRect(&popup, pt) != FALSE;
+        if (msg == WM_MOUSEMOVE) {
+            if (!trackingMouse_) {
+                TRACKMOUSEEVENT tme{ sizeof(tme), TME_LEAVE, hwnd, 0 };
+                TrackMouseEvent(&tme);
+                trackingMouse_ = true;
+            }
+            if (found != languagePopupHover_) {
+                languagePopupHover_ = found;
+                RequestRepaint();
+            }
+        } else if (msg == WM_LBUTTONDOWN) {
+            if (languagePopupHover_ != -1) {
+                languagePopupHover_ = -1;
+                RequestRepaint();
+            }
+            if (found >= 0) {
+                SelectLanguageOption(static_cast<size_t>(found));
+                return 0;
+            }
+            if (overPopup) return 0;
+            CloseLanguagePopup();
+            // Let this click activate the underlying control, not a popup
+            // selection made while dismissing it.
+        } else if ((msg == WM_RBUTTONDOWN || msg == WM_RBUTTONDBLCLK) && !overPopup) {
+            CloseLanguagePopup();
+            // Forward the right-button click that dismissed the popup.
+        }
+        if (msg == WM_RBUTTONUP) {
+            if (overPopup) return 0;
+            UINT hit = HTCAPTION;
+            if (LOWORD(DefWindowProcW(hwnd, WM_NCHITTEST, 0, lParam)) == HTCLIENT) hit = HTCLIENT;
+            return DefWindowProcW(hwnd, WM_NCLBUTTONUP, hit, lParam);
+        }
+        if (msg == WM_LBUTTONUP || msg == WM_MOUSEWHEEL || msg == WM_MOUSELEAVE || msg == WM_MOUSEMOVE ||
+               msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK || msg == WM_SYSCHAR ||
+               msg == WM_SYSKEYUP || msg == WM_MBUTTONDOWN || msg == WM_MBUTTONUP ||
+               msg == WM_XBUTTONDOWN || msg == WM_XBUTTONUP || msg == WM_MOUSEHWHEEL ||
+               msg == WM_IME_CHAR) return 0;
+        if (msg == WM_KEYUP && wParam != VK_ESCAPE) return 0;
+        if (msg == WM_LBUTTONDBLCLK) return 0;
+        return DefWindowProcW(hwnd, msg, wParam, lParam);
+    }
     switch (msg) {
     case WM_ERASEBKGND:
         return 1;
@@ -2142,7 +2744,7 @@ LRESULT SettingsUI::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
     case WM_SETCURSOR:
         if (LOWORD(lParam) == HTCLIENT) {
-            SetCursor(LoadCursorW(nullptr, hoverIndex_ >= 0 ? IDC_HAND : IDC_ARROW));
+            SetCursor(LoadCursorW(nullptr, (hoverIndex_ >= 0 || languagePopupHover_ >= 0) ? IDC_HAND : IDC_ARROW));
             return TRUE;
         }
         break;
@@ -2281,7 +2883,12 @@ LRESULT SettingsUI::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_SETTINGCHANGE:
         RefreshSystemTheme();
         ApplyWindowTheme();
-        RequestRepaint();
+        RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW | RDW_FRAME);
+        return 0;
+
+    case WM_THEMECHANGED:
+        ApplyWindowTheme();
+        RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW | RDW_FRAME);
         return 0;
 
     case WM_DPICHANGED: {
@@ -2295,10 +2902,25 @@ LRESULT SettingsUI::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             EnsurePreviewBitmaps();
             RebuildLayout();
+            if (languagePopupOpen_) {
+                RECT client{};
+                GetClientRect(hwnd, &client);
+                languagePopupScroll_ = ScrollPopupToFocus(LanguageOptions(), client.right, client.bottom,
+                    LanguagePopupAnchorHere(hitItems_, dpi_), GetLanguagePopupMetrics(Sf(1.0f)), languagePopupFocus_, languagePopupScroll_);
+            }
             RequestRepaint();
         }
         return 0;
     }
+
+    case WM_ACTIVATE:
+        if (LOWORD(wParam) == WA_INACTIVE && languagePopupOpen_) {
+            CloseLanguagePopup();
+            hoverIndex_ = -1;
+            SetTooltipText(L"", {});
+            RequestRepaint();
+        }
+        break;
 
     case WM_CLOSE:
         DestroyWindow(hwnd);
@@ -2307,6 +2929,10 @@ LRESULT SettingsUI::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_DESTROY:
         activeSliderId_ = -1;
         hoverIndex_ = -1;
+        languagePopupOpen_ = false;
+        languagePopupHover_ = -1;
+        languagePopupFocus_ = 0;
+        languagePopupScroll_ = 0;
         capturingHotkeyId_ = -1;
         trackingMouse_ = false;
         hwnd_ = nullptr;
