@@ -423,8 +423,15 @@ bool VerifyStagedExeProductName(const std::wstring& exePath) {
     }
     wchar_t* prod = nullptr;
     UINT prodLen = 0;
-    return VerQueryValueW(buf.data(), subBlock, reinterpret_cast<void**>(&prod), &prodLen) &&
-           prod && wcscmp(prod, L"FluidCursor") == 0;
+    if (!VerQueryValueW(buf.data(), subBlock, reinterpret_cast<void**>(&prod), &prodLen) || !prod) {
+        return false;
+    }
+    // Inno Setup pads PE VersionInfo strings with trailing spaces to fill its fixed stub slots.
+    std::wstring name(prod);
+    while (!name.empty() && (name.back() == L' ' || name.back() == L'\t' || name.back() == L'\r' || name.back() == L'\n')) {
+        name.pop_back();
+    }
+    return name == L"FluidCursor";
 }
 
 bool IsDirectoryWritable(const std::wstring& dir) {

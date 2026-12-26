@@ -236,7 +236,7 @@ begin
   HelperExe := ExpandConstant('{tmp}\FluidCursor_setup_helper.exe');
   if FileExists(SrcExe) then
   begin
-    if FileCopy(SrcExe, HelperExe, False) then
+    if CopyFile(SrcExe, HelperExe, False) then
     begin
       Exec(HelperExe, Args, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
       DeleteFile(HelperExe);

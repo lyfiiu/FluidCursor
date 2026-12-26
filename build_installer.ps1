@@ -58,9 +58,10 @@ if (-not (Test-Path -LiteralPath $setupExe)) {
 }
 
 $vi = (Get-Item -LiteralPath $setupExe).VersionInfo
-if ($vi.ProductName -ne "FluidCursor") {
+$trimmedProduct = if ($vi.ProductName) { $vi.ProductName.Trim() } else { "" }
+if ($trimmedProduct -ne "FluidCursor") {
     throw "Installer PE ProductName mismatch: '$($vi.ProductName)' (expected 'FluidCursor')"
 }
 
-Write-Host "Installer build succeeded: $setupExe (ProductName=$($vi.ProductName), FileVersion=$($vi.FileVersion))" -ForegroundColor Green
+Write-Host "Installer build succeeded: $setupExe (ProductName=$trimmedProduct, FileVersion=$($vi.FileVersion))" -ForegroundColor Green
 Get-Item -LiteralPath $setupExe | Select-Object Name, Length, LastWriteTime
