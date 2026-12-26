@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import ServiceManagement
 
 final class FluidCore: NSObject {
     static var shared: FluidCore?
@@ -7,14 +8,15 @@ final class FluidCore: NSObject {
     let store = ConfigStore()
     let engine = MotionEngine()
     let hider = CursorHider()
+    let shapeDetector = SystemCursorDetector()
     let tap = MouseTap()
     var renderer: FluidRenderer?
     var overlay: OverlayController?
     var menu: StatusMenuController?
     var tuner: TunerWindowController?
     var paused = false
+    var autoSuspended = false
     var frameTimer: Timer?
-    var idleWatchTimer: Timer?
     var demoMode = false
     var demoRealInput = false
     var sampleCount = 0
@@ -23,19 +25,53 @@ final class FluidCore: NSObject {
     var lastPolled = CGPoint(x: -1, y: -1)
     var lastMoveTime: Double = 0
     var lastRenderTime: Double = 0
+    var lastEnvCheckTime: Double = 0
     var demoStart: Double = 0
     var tickCount = 0
     var renderCount = 0
     var lastActive = false
 
+    private static let browserBundleIds: Set<String> = [
+        "com.apple.Safari",
+        "com.google.Chrome",
+        "com.microsoft.edgemac",
+        "org.mozilla.firefox",
+        "company.thebrowser.Browser",
+        "com.brave.Browser",
+        "com.operasoftware.Opera",
+        "com.vivaldi.Vivaldi",
+        "org.chromium.Chromium"
+    ]
+
     var config: AppConfig { store.config }
-    var showArrow: Bool { config.hideSystemArrow && !paused }
+    var showArrow: Bool { config.hideSystemArrow && config.cursorStyle != .native && !paused && !autoSuspended }
+
+    static var isLaunchAtLoginEnabled: Bool {
+        return SMAppService.mainApp.status == .enabled
+    }
+
+    @discardableResult
+    static func setLaunchAtLogin(_ enabled: Bool) -> Bool {
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
 
     func start() {
         FluidCore.shared = self
-        store.start { [weak self] _ in
+        store.start { [weak self] cfg in
             guard let self = self else { return }
+            self.overlay?.setExcludeFromCapture(cfg.excludeFromCapture)
+            self.tap.setHotKeysEnabled(cfg.enableHotkeys)
             self.menu?.refresh()
+            self.tuner?.syncIfVisible(cfg)
             if self.paused { self.setPaused(false) }
         }
         guard let r = FluidRenderer() else {
@@ -43,49 +79,44 @@ final class FluidCore: NSObject {
             return
         }
         renderer = r
-        overlay = OverlayController(renderer: r)
+        let ov = OverlayController(renderer: r)
+        ov.setExcludeFromCapture(config.excludeFromCapture)
+        overlay = ov
 
         let menu = StatusMenuController()
         menu.install(core: self)
         self.menu = menu
 
-        // 光标位置轮询驱动：CGEvent(source:) 不需要辅助功能权限，
-        // 且位置是系统实时值（事件 tap 的 location 在批量投递时会拿到陈旧值，算不出速度）
         let pt = currentCursorPoint()
         engine.reset(x: Float(pt.x), y: Float(pt.y), now: CACurrentMediaTime())
         lastPolled = pt
         demoStart = CACurrentMediaTime()
 
-        // 点击反馈：有权限时用 tap 拿按键状态（可选，纯增强）
         if MouseTap.hasAccessibility() {
             tap.onButton = { [weak self] down in
-                DispatchQueue.main.async { self?.engine.setButton(down: down) }
+                DispatchQueue.main.async { self?.engine.setButton(down: down, now: CACurrentMediaTime()) }
             }
             _ = tap.start()
-            tap.installHotKey()
-        } else {
-            tap.installHotKey()
         }
+        tap.setHotKeysEnabled(config.enableHotkeys)
 
         installNotifications()
-
-        ensureFrameTimer(1.0 / 60.0)
-        writeStatus("driverStarted=true trusted=\(AXIsProcessTrusted())")
+        ensureFrameTimer(1.0 / 120.0)
+        writeStatus("driverStarted=true trusted=\(AXIsProcessTrusted()) bgCursor=\(hider.backgroundCursorEnabled)")
         if ProcessInfo.processInfo.arguments.contains("--debug") {
             let st = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
                 guard let self = self else { return }
-                self.writeStatus("ticks=\(self.tickCount) renders=\(self.renderCount) idle=\(self.lastSnapshot.isIdle) active=\(self.lastActive) hidden=\(self.hider.hidden) cursorVisibleAfterHide=\(self.hider.lastVisibleAfterHide) morph=\(String(format: "%.2f", self.lastSnapshot.morph))")
+                self.writeStatus("ticks=\(self.tickCount) renders=\(self.renderCount) idle=\(self.lastSnapshot.isIdle) active=\(self.lastActive) hidden=\(self.hider.hidden) morph=\(String(format: "%.2f", self.lastSnapshot.morph))")
             }
             RunLoop.main.add(st, forMode: .common)
         }
     }
 
-    /// 全局快捷键 ⌃⌥M：InputTap 的 Carbon 回调只负责对 .fluidTogglePause 发通知，
-    /// 必须在这里注册观察者才会真正调用 togglePause()。
-    /// 屏幕参数变化（分辨率 / 缩放 / 主副屏排列 / 热插拔）：强制重建叠层。
     func installNotifications() {
         NotificationCenter.default.addObserver(self, selector: #selector(onTogglePauseNotification),
                                                name: .fluidTogglePause, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(onOpenSettingsNotification),
+                                               name: .fluidOpenSettings, object: nil)
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                object: nil, queue: .main) { [weak self] _ in
             guard let self = self else { return }
@@ -109,7 +140,48 @@ final class FluidCore: NSObject {
         return NSEvent.mouseLocation
     }
 
-    // MARK: frame loop
+    private func shouldAutoSuspend(now: Double) -> Bool {
+        if now - lastEnvCheckTime < 0.35 { return autoSuspended }
+        lastEnvCheckTime = now
+
+        guard let front = NSWorkspace.shared.frontmostApplication else { return false }
+        if front.processIdentifier == getpid() { return false }
+
+        if !config.disabledProcesses.isEmpty {
+            let name = (front.localizedName ?? "").lowercased()
+            let execName = (front.executableURL?.lastPathComponent ?? "").lowercased()
+            let bundle = (front.bundleIdentifier ?? "").lowercased()
+            for entry in config.disabledProcesses {
+                let target = entry.lowercased()
+                if target == name || target == execName || target == bundle {
+                    return true
+                }
+            }
+        }
+
+        if config.pauseInFullscreen {
+            if let bid = front.bundleIdentifier, FluidCore.browserBundleIds.contains(bid) {
+                return false
+            }
+            let pid = front.processIdentifier
+            if let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] {
+                for info in list {
+                    guard let ownerPid = info[kCGWindowOwnerPID as String] as? pid_t, ownerPid == pid,
+                          let layer = info[kCGWindowLayer as String] as? Int, layer == 0,
+                          let boundsDict = info[kCGWindowBounds as String] as? [String: Any],
+                          let bounds = CGRect(dictionaryRepresentation: boundsDict as CFDictionary) else { continue }
+                    for screen in NSScreen.screens {
+                        let sf = screen.frame
+                        if bounds.width >= sf.width - 2 && bounds.height >= sf.height - 2 {
+                            return true
+                        }
+                    }
+                }
+            }
+        }
+        return false
+    }
+
     private func ensureFrameTimer(_ interval: Double) {
         if frameTimer != nil && abs(frameTimer!.timeInterval - interval) < 1e-9 { return }
         frameTimer?.invalidate()
@@ -124,6 +196,21 @@ final class FluidCore: NSObject {
         guard !paused else { return }
         let now = CACurrentMediaTime()
         tickCount += 1
+
+        let suspendNow = shouldAutoSuspend(now: now)
+        if suspendNow != autoSuspended {
+            autoSuspended = suspendNow
+            if autoSuspended {
+                overlay?.hideWindows()
+                hider.show()
+                return
+            } else {
+                let pt = currentCursorPoint()
+                lastPolled = pt
+                engine.reset(x: Float(pt.x), y: Float(pt.y), now: now)
+            }
+        }
+        if autoSuspended { return }
 
         let p: CGPoint
         if demoMode && !demoRealInput {
@@ -145,7 +232,7 @@ final class FluidCore: NSObject {
             engine.pushSample(x: Float(p.x), y: Float(p.y), now: now)
         }
 
-        let active = (now - lastMoveTime) < 0.4 || !lastSnapshot.isIdle
+        let active = (now - lastMoveTime) < 0.4 || !lastSnapshot.isIdle || config.breathingEffect
         lastActive = active
         if !active && (now - lastRenderTime) < 0.2 {
             return
@@ -157,7 +244,8 @@ final class FluidCore: NSObject {
         guard let overlay = overlay else { return }
         lastRenderTime = now
         renderCount += 1
-        let snap = engine.step(now: now, cfg: config, showArrow: showArrow)
+        let detectedShape = showArrow ? shapeDetector.detect(now: now) : .arrow
+        let snap = engine.step(now: now, cfg: config, showArrow: showArrow, targetShape: detectedShape)
         lastSnapshot = snap
         maxSpeed = Swift.max(maxSpeed, snap.speed)
         overlay.rebuildScreensIfNeeded()
@@ -188,9 +276,12 @@ final class FluidCore: NSObject {
         }
     }
 
-    // MARK: Pause / config
     @objc private func onTogglePauseNotification() {
         DispatchQueue.main.async { [weak self] in self?.togglePause() }
+    }
+
+    @objc private func onOpenSettingsNotification() {
+        DispatchQueue.main.async { [weak self] in self?.showTuner() }
     }
 
     func togglePause() { setPaused(!paused) }
@@ -206,8 +297,8 @@ final class FluidCore: NSObject {
             lastPolled = pt
             engine.reset(x: Float(pt.x), y: Float(pt.y), now: CACurrentMediaTime())
             lastMoveTime = CACurrentMediaTime()
-            if config.hideSystemArrow { hider.hide() }
-            ensureFrameTimer(1.0 / 60.0)
+            if showArrow { hider.hide() }
+            ensureFrameTimer(1.0 / 120.0)
             renderFrame(now: CACurrentMediaTime())
         }
         menu?.refresh()
@@ -215,11 +306,15 @@ final class FluidCore: NSObject {
 
     func saveConfig(_ c: AppConfig) {
         store.save(c)
+        overlay?.setExcludeFromCapture(c.excludeFromCapture)
+        tap.setHotKeysEnabled(c.enableHotkeys)
+        menu?.refresh()
     }
 
-    /// 调参面板拖动时实时生效（不写盘）
     func applyLive(_ c: AppConfig) {
         store.setLive(c)
+        overlay?.setExcludeFromCapture(c.excludeFromCapture)
+        tap.setHotKeysEnabled(c.enableHotkeys)
         if paused { setPaused(false) }
     }
 

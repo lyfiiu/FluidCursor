@@ -5,11 +5,25 @@ import Carbon.HIToolbox
 
 extension Notification.Name {
     static let fluidTogglePause = Notification.Name("FluidCursor.togglePause")
+    static let fluidOpenSettings = Notification.Name("FluidCursor.openSettings")
 }
 
 func fluidHotKeyHandler(_ next: EventHandlerCallRef?, _ event: EventRef?, _ userData: UnsafeMutableRawPointer?) -> OSStatus {
-    DispatchQueue.main.async {
-        NotificationCenter.default.post(name: .fluidTogglePause, object: nil)
+    guard let event = event else { return noErr }
+    var hkID = EventHotKeyID()
+    let status = GetEventParameter(
+        event,
+        EventParamName(kEventParamDirectObject),
+        EventParamType(typeEventHotKeyID),
+        nil,
+        MemoryLayout<EventHotKeyID>.size,
+        nil,
+        &hkID)
+    if status == noErr {
+        let notif: Notification.Name = (hkID.id == 2) ? .fluidOpenSettings : .fluidTogglePause
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: notif, object: nil)
+        }
     }
     return noErr
 }
@@ -30,8 +44,10 @@ final class MouseTap {
     private var source: CFRunLoopSource?
     private var thread: Thread?
     private var running = false
-    private var hotKeyRef: EventHotKeyRef?
+    private var toggleHotKeyRef: EventHotKeyRef?
+    private var settingsHotKeyRef: EventHotKeyRef?
     private var hotKeyHandler: EventHandlerRef?
+    private var hotKeysInstalled = false
 
     var onSample: ((Float, Float, Double) -> Void)?
     var onButton: ((Bool) -> Void)?
@@ -89,6 +105,7 @@ final class MouseTap {
     private var loopThread: CFRunLoop?
 
     func stop() {
+        unregisterHotKeys()
         if let p = port {
             CGEvent.tapEnable(tap: p, enable: false)
         }
@@ -123,14 +140,45 @@ final class MouseTap {
     }
 
     func installHotKey() {
-        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-        InstallEventHandler(GetApplicationEventTarget(), fluidHotKeyHandler, 1, &spec, nil, &hotKeyHandler)
-        let hotKeyID = EventHotKeyID(signature: OSType(0x464C4355), id: 1)
-        RegisterEventHotKey(UInt32(kVK_ANSI_M),
-                            UInt32(controlKey | optionKey),
-                            hotKeyID,
-                            GetApplicationEventTarget(),
-                            0,
-                            &hotKeyRef)
+        setHotKeysEnabled(true)
+    }
+
+    func setHotKeysEnabled(_ enabled: Bool) {
+        if enabled {
+            guard !hotKeysInstalled else { return }
+            if hotKeyHandler == nil {
+                var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+                InstallEventHandler(GetApplicationEventTarget(), fluidHotKeyHandler, 1, &spec, nil, &hotKeyHandler)
+            }
+            let toggleID = EventHotKeyID(signature: OSType(0x464C4355), id: 1)
+            RegisterEventHotKey(UInt32(kVK_ANSI_M),
+                                UInt32(controlKey | optionKey),
+                                toggleID,
+                                GetApplicationEventTarget(),
+                                0,
+                                &toggleHotKeyRef)
+            let settingsID = EventHotKeyID(signature: OSType(0x464C4355), id: 2)
+            RegisterEventHotKey(UInt32(kVK_ANSI_S),
+                                UInt32(controlKey | optionKey),
+                                settingsID,
+                                GetApplicationEventTarget(),
+                                0,
+                                &settingsHotKeyRef)
+            hotKeysInstalled = true
+        } else {
+            unregisterHotKeys()
+        }
+    }
+
+    private func unregisterHotKeys() {
+        if let ref = toggleHotKeyRef {
+            UnregisterEventHotKey(ref)
+            toggleHotKeyRef = nil
+        }
+        if let ref = settingsHotKeyRef {
+            UnregisterEventHotKey(ref)
+            settingsHotKeyRef = nil
+        }
+        hotKeysInstalled = false
     }
 }

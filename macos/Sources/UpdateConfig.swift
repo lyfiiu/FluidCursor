@@ -52,9 +52,22 @@ enum UpdateConfig {
                 } else { valid = false }
             } else if let text = fallback as? String {
                 valid = value is String
-                if key == "preset", let preset = value as? String {
-                    valid = ThemePreset(rawValue: preset.lowercased()) != nil || preset == text
+                if let s = value as? String {
+                    switch key {
+                    case "preset":
+                        valid = ThemePreset(rawValue: s.lowercased()) != nil || s == text
+                    case "cursorStyle":
+                        valid = CursorStyle(rawValue: s.lowercased()) != nil || s == text
+                    case "trailStyle":
+                        valid = TrailStyle(rawValue: s.lowercased()) != nil || s == text
+                    case "morphAnimation":
+                        valid = MorphAnimStyle(rawValue: s.lowercased()) != nil || s == text
+                    default:
+                        break
+                    }
                 }
+            } else if fallback is [String] {
+                valid = (value as? [String]) != nil
             }
             if !valid { result[key] = fallback; changed = true }
         }

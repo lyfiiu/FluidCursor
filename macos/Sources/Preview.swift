@@ -126,6 +126,87 @@ enum FluidSelfTest {
         let afterFlash = e3.step(now: t3, cfg: cfg, showArrow: true)
         check(afterFlash.flash == 0, "闪光自动结束", "flash=\(afterFlash.flash) idle=\(afterFlash.isIdle)")
 
+        // 独立开关：关闭拖尾 / 关闭变形
+        var noTrailCfg = cfg
+        noTrailCfg.enableTrail = false
+        let eNoTrail = MotionEngine()
+        eNoTrail.reset(x: 100, y: 100, now: 0)
+        var tNT = 0.0
+        var maxNT = 0
+        for i in 0..<90 {
+            tNT += 1.0 / 240.0
+            eNoTrail.pushSample(x: 100 + Float(i) * 15, y: 100, now: tNT)
+            maxNT = Swift.max(maxNT, eNoTrail.step(now: tNT, cfg: noTrailCfg, showArrow: true).trail.count)
+        }
+        check(maxNT == 0, "enableTrail=false 无拖尾", "maxTrail=\(maxNT)")
+
+        var noMorphCfg = cfg
+        noMorphCfg.enableMorph = false
+        let eNoMorph = MotionEngine()
+        eNoMorph.reset(x: 100, y: 100, now: 0)
+        var tNM = 0.0
+        var peakNM: Float = 0
+        for i in 0..<90 {
+            tNM += 1.0 / 240.0
+            eNoMorph.pushSample(x: 100 + Float(i) * 15, y: 100, now: tNM)
+            peakNM = Swift.max(peakNM, eNoMorph.step(now: tNM, cfg: noMorphCfg, showArrow: true).morph)
+        }
+        check(peakNM == 0, "enableMorph=false 保持形态", "peakMorph=\(peakNM)")
+
+        // 物理运动模糊拖尾
+        var physCfg = cfg
+        physCfg.physicsMotionBlur = true
+        let ePhys = MotionEngine()
+        ePhys.reset(x: 100, y: 100, now: 0)
+        var tP = 0.0
+        var peakPhysTrail = 0
+        for i in 0..<90 {
+            tP += 1.0 / 240.0
+            ePhys.pushSample(x: 100 + Float(i) * 18, y: 100, now: tP)
+            peakPhysTrail = Swift.max(peakPhysTrail, ePhys.step(now: tP, cfg: physCfg, showArrow: true).trail.count)
+        }
+        check(peakPhysTrail >= 4, "physicsMotionBlur 生成物理拖尾", "peakTrail=\(peakPhysTrail)")
+
+        // 晃动放大定位
+        var shakeCfg = cfg
+        shakeCfg.shakeToLocate = true
+        let eShake = MotionEngine()
+        eShake.reset(x: 500, y: 500, now: 0)
+        var tSh = 0.0
+        var peakScale: Float = 1.0
+        for cycle in 0..<8 {
+            let dir: Float = (cycle % 2 == 0) ? 1.0 : -1.0
+            for step in 1...6 {
+                tSh += 1.0 / 120.0
+                eShake.pushSample(x: 500 + dir * Float(step) * 20.0, y: 500, now: tSh)
+                peakScale = Swift.max(peakScale, eShake.step(now: tSh, cfg: shakeCfg, showArrow: true).clickScale)
+            }
+        }
+        check(peakScale > 1.4, "shakeToLocate 晃动放大", "peakScale=\(String(format: "%.2f", peakScale))")
+
+        // 静止自动隐藏
+        var hideCfg = cfg
+        hideCfg.autoHideDelaySec = 0.5
+        let eHide = MotionEngine()
+        eHide.reset(x: 300, y: 300, now: 0)
+        var tH = 0.0
+        var minOpacity: Float = 1.0
+        for _ in 0..<240 {
+            tH += 1.0 / 60.0
+            minOpacity = Swift.min(minOpacity, eHide.step(now: tH, cfg: hideCfg, showArrow: true).masterOpacity)
+        }
+        check(minOpacity < 0.05, "autoHideDelaySec 静止渐隐", "minOpacity=\(String(format: "%.3f", minOpacity))")
+
+        // 预设联动与光晕渐变解析
+        var presetCfg = AppConfig()
+        presetCfg.applyPreset(.fluid)
+        check(presetCfg.cursorStyle == .paperplane && presetCfg.trailStyle == .fluid, "applyPreset(.fluid) 同步样式", "\(presetCfg.cursorStyle)/\(presetCfg.trailStyle)")
+        presetCfg.glowWidth = 2.0
+        presetCfg.customGlowColor2 = "#F472B6"
+        presetCfg.syncPresetFromValues()
+        let resolvedTheme = presetCfg.theme()
+        check(presetCfg.preset == .custom && resolvedTheme.glowColor2.w > 0.5, "自定义光晕宽与渐变切入 custom", "preset=\(presetCfg.preset) glow2A=\(resolvedTheme.glowColor2.w)")
+
         print(failures == 0 ? "ALL PASS" : "FAILURES: \(failures)")
         return failures == 0 ? 0 : 1
     }

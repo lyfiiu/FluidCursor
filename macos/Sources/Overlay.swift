@@ -42,15 +42,13 @@ final class ScreenOverlay {
     let originGlobal: CGPoint   // global CG point (y down) of window top-left, in points
     let scale: CGFloat
 
-    init(screen: NSScreen, device: MTLDevice) {
+    init(screen: NSScreen, device: MTLDevice, excludeFromCapture: Bool) {
         let mainFrame = NSScreen.screens[0].frame
         let frame = screen.frame
         displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID ?? 0
         originGlobal = CGPoint(x: frame.minX, y: mainFrame.maxY - frame.maxY)
         scale = screen.backingScaleFactor
 
-        // 注意：带 screen: 的初始化把 contentRect 解释成该屏的坐标系，
-        // 必须传屏内坐标（origin 归零），否则多屏会按屏原点再叠加一次导致窗口跑偏
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: frame.width, height: frame.height),
                           styleMask: [.borderless],
                           backing: .buffered,
@@ -60,6 +58,7 @@ final class ScreenOverlay {
         window.backgroundColor = .clear
         window.hasShadow = false
         window.ignoresMouseEvents = true
+        window.sharingType = excludeFromCapture ? .none : .readOnly
         window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.screenSaverWindow)))
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         window.isReleasedWhenClosed = false
@@ -80,13 +79,22 @@ final class OverlayController {
     private(set) var overlays: [ScreenOverlay] = []
     private var latest: MotionSnapshot = MotionSnapshot()
     private var showArrow = true
+    private var excludeFromCapture = false
     private let lock = NSLock()
 
     init(renderer: FluidRenderer) {
         self.renderer = renderer
     }
 
-    /// 强制重建所有 overlay 窗口（授权后 / 连续拿不到 drawable 时自愈）
+    func setExcludeFromCapture(_ exclude: Bool) {
+        guard exclude != excludeFromCapture else { return }
+        excludeFromCapture = exclude
+        let sharing: NSWindow.SharingType = exclude ? .none : .readOnly
+        for o in overlays {
+            o.window.sharingType = sharing
+        }
+    }
+
     func rebuildNow() {
         for o in overlays {
             o.window.orderOut(nil)
@@ -100,8 +108,6 @@ final class OverlayController {
     private var nilDrawables = 0
     private var lastSignatures: [String] = []
 
-    /// 叠层依赖的屏幕参数指纹：displayID + 全局 frame + 缩放 + 是否主屏 + 屏序。
-    /// 只比 ID 集合会漏掉分辨率 / 缩放 / 主副屏排列变化（同一块屏换了缩放不会增删 ID）。
     private func signature(of s: NSScreen, index: Int, mainID: CGDirectDisplayID) -> String {
         let id = s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID ?? 0
         let f = s.frame
@@ -119,7 +125,7 @@ final class OverlayController {
             o.window.orderOut(nil)
             o.window.contentView = nil
         }
-        overlays = screens.map { ScreenOverlay(screen: $0, device: renderer.device) }
+        overlays = screens.map { ScreenOverlay(screen: $0, device: renderer.device, excludeFromCapture: excludeFromCapture) }
     }
 
     func update(snapshot: MotionSnapshot, showArrow: Bool) {
@@ -145,16 +151,15 @@ final class OverlayController {
         overlays.contains { $0.window.isVisible }
     }
 
-    /// Renders the latest snapshot into every screen overlay. Called on the main thread.
     func render() {
         rebuildScreensIfNeeded()
         lock.lock()
         let snap = latest
         let arrow = showArrow
         lock.unlock()
-        guard FluidCore.shared != nil else { return }
-        let core = FluidCore.shared!
+        guard let core = FluidCore.shared else { return }
         let cfg = core.config
+        setExcludeFromCapture(cfg.excludeFromCapture)
         let theme = cfg.theme()
         for o in overlays {
             guard let layer = o.view.metalLayer else { continue }

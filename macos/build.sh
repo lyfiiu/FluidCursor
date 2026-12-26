@@ -20,11 +20,11 @@ if [ "$ARCH" = "universal" ]; then
   echo "== compiling (arm64 + x86_64 universal) =="
   mkdir -p "$BUILD_DIR/slices"
   swiftc -O -swift-version 5 -target "arm64-apple-macos14.0" \
-    -framework AppKit -framework Metal -framework QuartzCore -framework Carbon \
+    -framework AppKit -framework Metal -framework QuartzCore -framework Carbon -framework ServiceManagement -framework UniformTypeIdentifiers \
     -o "$BUILD_DIR/slices/${APP_NAME}_arm64" \
     Sources/*.swift
   swiftc -O -swift-version 5 -target "x86_64-apple-macos14.0" \
-    -framework AppKit -framework Metal -framework QuartzCore -framework Carbon \
+    -framework AppKit -framework Metal -framework QuartzCore -framework Carbon -framework ServiceManagement -framework UniformTypeIdentifiers \
     -o "$BUILD_DIR/slices/${APP_NAME}_x86_64" \
     Sources/*.swift
   lipo -create \
@@ -35,7 +35,7 @@ if [ "$ARCH" = "universal" ]; then
 else
   echo "== compiling ($ARCH) =="
   swiftc -O -swift-version 5 -target "${ARCH}-apple-macos14.0" \
-    -framework AppKit -framework Metal -framework QuartzCore -framework Carbon \
+    -framework AppKit -framework Metal -framework QuartzCore -framework Carbon -framework ServiceManagement -framework UniformTypeIdentifiers \
     -o "$APP/Contents/MacOS/$APP_NAME" \
     Sources/*.swift
 fi
