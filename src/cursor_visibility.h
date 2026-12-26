@@ -45,6 +45,17 @@ constexpr bool IsShellUiWindowClass(std::wstring_view className) noexcept {
            className == L"TaskSwitcherWnd";
 }
 
+// Windows 11 Task View (Win+Tab) is hosted by explorer.exe in a captionless
+// full-screen Windows.UI.Core.CoreWindow titled "Task View" (window band 5).
+// It is not covered by IsShellUiWindowClass because the same window class is
+// used by genuine UWP applications, including full-screen ones. Only the
+// explorer.exe host is a shell surface; a real UWP game must still pause via
+// pauseInFullscreen.
+constexpr bool IsShellUiCoreWindow(std::wstring_view className, std::wstring_view processName) noexcept {
+    return className == L"Windows.UI.Core.CoreWindow" &&
+           (processName == L"explorer.exe" || processName == L"explorer");
+}
+
 // An app-owned cursor (such as Chromium's pan cursor) is hidden with a
 // temporary Magnification override. Keep that override while the overlay is
 // drawing the pointer itself: Chromium can briefly report the standard arrow

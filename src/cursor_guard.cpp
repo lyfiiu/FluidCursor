@@ -1281,6 +1281,9 @@ bool CursorGuard::IsFullscreenAppActive(HWND fg) const {
         if (IsWindowCloaked(fg)) return false;
         std::wstring baseName;
         if (!QueryProcessBaseName(fg, baseName)) return true;
+        // Win+Tab Task View: explorer.exe's Windows.UI.Core.CoreWindow ("Task View").
+        // Same class as UWP apps, so only the explorer host is a shell surface.
+        if (IsShellUiCoreWindow(cls, baseName)) return false;
         if (IsBrowserProcessName(baseName.c_str())) return false;
         // Desktop organizer hosts (e.g. Coodesker) are desktop layers, never fullscreen games.
         if (_wcsicmp(baseName.c_str(), L"Coodesker.exe") == 0 ||
