@@ -2,7 +2,7 @@
 ; Builds FluidCursor-win64-setup.exe for Windows 10/11 x64
 
 #ifndef MyAppVersion
-  #define MyAppVersion "2.4.0"
+  #define MyAppVersion "2.4.1"
 #endif
 
 #define MyAppName "FluidCursor"
