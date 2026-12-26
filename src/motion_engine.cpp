@@ -847,6 +847,15 @@ void MotionEngine::StepInto(
     float minY = headY_ - cursorPad;
     float maxX = headX_ + cursorPad;
     float maxY = headY_ + cursorPad;
+    if (cfg.cursorStyle == CursorStyle::CustomSkin &&
+        (cfg.customSkinOffsetX != 0.0f || cfg.customSkinOffsetY != 0.0f)) {
+        const float sx = headX_ + cfg.customSkinOffsetX * dpiScale;
+        const float sy = headY_ + cfg.customSkinOffsetY * dpiScale;
+        minX = std::min(minX, sx - cursorPad);
+        minY = std::min(minY, sy - cursorPad);
+        maxX = std::max(maxX, sx + cursorPad);
+        maxY = std::max(maxY, sy + cursorPad);
+    }
 
     float tMinX = 1e9f, tMinY = 1e9f, tMaxX = -1e9f, tMaxY = -1e9f;
     const float glowExtra = std::max(16.0f * dpiScale, cfg.trailWidth * 1.35f * dpiScale) * std::max(1.0f, glowW);
@@ -902,6 +911,12 @@ void MotionEngine::StepInto(
 
             float u0 = 1e9f, u1 = -1e9f, v0 = 1e9f, v1 = -1e9f;
             projectBox(headX_, headY_, cursorPad, u0, u1, v0, v1);
+            if (cfg.cursorStyle == CursorStyle::CustomSkin &&
+                (cfg.customSkinOffsetX != 0.0f || cfg.customSkinOffsetY != 0.0f)) {
+                projectBox(headX_ + cfg.customSkinOffsetX * dpiScale,
+                           headY_ + cfg.customSkinOffsetY * dpiScale,
+                           cursorPad, u0, u1, v0, v1);
+            }
             for (const auto& node : snap.trail) {
                 projectBox(node.x, node.y, node.radius + glowExtra, u0, u1, v0, v1);
             }

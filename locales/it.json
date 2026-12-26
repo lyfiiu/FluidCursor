@@ -81,7 +81,7 @@
   "Render pointer through the hardware cursor; overlay only draws trails": "Puntatore hardware; la sovrapposizione disegna solo la scia",
   "Switch to hardware cursor in Parsec/RDP sessions": "Usa il puntatore hardware nelle sessioni Parsec/RDP",
   "Pause in fullscreen games, but retain effects in fullscreen browser video": "Pausa nei giochi a schermo intero, tranne video nel browser",
-  "Hide dynamic cursor from screen captures and recordings": "Nascondi cursore dinamico in catture e registrazioni",
+  "Hide dynamic cursor from screen captures and recordings": "Nascondi cursore in catture (può disattivare NVIDIA Instant Replay)",
   "Free Ctrl+Alt+M and Ctrl+Alt+S for other apps": "Libera Ctrl+Alt+M e Ctrl+Alt+S per altre app",
   "Launch FluidCursor in the background when signing in": "Avvia FluidCursor in background all'accesso",
   "Hide tray icon; run FluidCursor.exe again to open Settings": "Nascondi icona; riesegui FluidCursor.exe per le impostazioni",
@@ -224,5 +224,9 @@
   "Glow width": "Ampiezza alone",
   "Glow 2": "Alone 2",
   "Choose second glow color for gradient (right-click to clear)": "Scegli un secondo colore dell'alone per la sfumatura (clic destro per rimuovere)",
-  "Adjust cursor and trail outer glow thickness": "Regola lo spessore dell'alone esterno del puntatore e della scia"
+  "Adjust cursor and trail outer glow thickness": "Regola lo spessore dell'alone esterno del puntatore e della scia",
+  "Skin offset X": "Offset skin X",
+  "Skin offset Y": "Offset skin Y",
+  "Shift custom PNG/skin click point horizontally": "Sposta orizzontalmente il punto di clic di una skin PNG/cursore",
+  "Shift custom PNG/skin click point vertically": "Sposta verticalmente il punto di clic di una skin PNG/cursore"
 }

@@ -99,7 +99,7 @@ struct AppConfig {
     bool shakeToLocate = false;       // macOS-style shake cursor rapidly to enlarge & locate
     bool cpuRendering = true;         // Participate in tile shading while the GPU is running
     bool gpuAcceleration = true;      // Optional D3D11 compute, with same-frame CPU fallback
-    bool excludeFromCapture = true;   // Hide overlay cursor from screenshots / screen capture (WDA_EXCLUDEFROMCAPTURE)
+    bool excludeFromCapture = false;  // Hide overlay cursor from screenshots / screen capture (WDA_EXCLUDEFROMCAPTURE)
     bool hardwareCursorMode = false;  // Synthesize 32bpp ARGB hardware cursors for physical 0ms pointer latency
     bool autoHardwareCursorInRemote = true; // Automatically enable 0ms hardware cursor mode during Parsec / RDP remote sessions
     float remoteCursorScale = 0.55f;  // Scale multiplier [0.20..2.50] for remote hardware cursor sessions (Parsec/RDP)
@@ -122,6 +122,9 @@ struct AppConfig {
 
     // Optional path to user-imported .cur / .ani / .png cursor skin or folder (active when cursorStyle == CustomSkin)
     std::string customSkinPath = "";
+    // Manual click-point / hotspot shift in logical DIPs [-60..+60] for custom PNG/cursor skins
+    float customSkinOffsetX = 0.0f;
+    float customSkinOffsetY = 0.0f;
 
     ThemeColors ResolveTheme() const;
     void ApplyPreset(ThemePreset p);
@@ -150,6 +153,8 @@ public:
     void UpdateConfig(const AppConfig& cfg, bool saveToDisk);
     void ResetToDefaults();
 
+    static std::wstring GetAppDataDirectory();
+    static std::wstring ResolveConfigPath(const std::wstring& exeDir);
     static void ClampConfig(AppConfig& cfg);
     static COLORREF ParseHexToColorRef(const std::string& hex, COLORREF fallback);
     static std::string ColorRefToHex(COLORREF color);
@@ -158,7 +163,7 @@ public:
 private:
     void TouchWriteTime();
 
-    std::wstring path_;
+    mutable std::wstring path_;
     AppConfig config_;
     FILETIME lastWriteTime_{};
     bool hasWriteTime_ = false;

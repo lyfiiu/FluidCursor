@@ -81,7 +81,7 @@
   "Render pointer through the hardware cursor; overlay only draws trails": "Курсор через аппаратный указатель, наложение рисует только след",
   "Switch to hardware cursor in Parsec/RDP sessions": "Аппаратный курсор в сеансах Parsec/RDP",
   "Pause in fullscreen games, but retain effects in fullscreen browser video": "Пауза в полноэкранных играх, кроме видео в браузере",
-  "Hide dynamic cursor from screen captures and recordings": "Скрыть динамический курсор на снимках и записи",
+  "Hide dynamic cursor from screen captures and recordings": "Скрыть курсор на снимках (может отключать NVIDIA Instant Replay)",
   "Free Ctrl+Alt+M and Ctrl+Alt+S for other apps": "Освободить Ctrl+Alt+M и Ctrl+Alt+S для других приложений",
   "Launch FluidCursor in the background when signing in": "Запускать FluidCursor в фоне при входе в Windows",
   "Hide tray icon; run FluidCursor.exe again to open Settings": "Скрыть значок в трее; повторный запуск EXE открывает настройки",
@@ -224,5 +224,9 @@
   "Glow width": "Ширина свечения",
   "Glow 2": "Свечение 2",
   "Choose second glow color for gradient (right-click to clear)": "Выберите второй цвет свечения для градиента (ПКМ для сброса)",
-  "Adjust cursor and trail outer glow thickness": "Настроить толщину внешнего свечения указателя и шлейфа"
+  "Adjust cursor and trail outer glow thickness": "Настроить толщину внешнего свечения указателя и шлейфа",
+  "Skin offset X": "Сдвиг скина X",
+  "Skin offset Y": "Сдвиг скина Y",
+  "Shift custom PNG/skin click point horizontally": "Сместить точку клика скина PNG/курсора по горизонтали",
+  "Shift custom PNG/skin click point vertically": "Сместить точку клика скина PNG/курсора по вертикали"
 }

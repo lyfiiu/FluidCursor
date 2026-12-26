@@ -81,7 +81,7 @@
   "Render pointer through the hardware cursor; overlay only draws trails": "Render pointer through the hardware cursor; overlay only draws trails",
   "Switch to hardware cursor in Parsec/RDP sessions": "Switch to hardware cursor in Parsec/RDP sessions",
   "Pause in fullscreen games, but retain effects in fullscreen browser video": "Pause in fullscreen games, but retain effects in fullscreen browser video",
-  "Hide dynamic cursor from screen captures and recordings": "Hide dynamic cursor from screen captures and recordings",
+  "Hide dynamic cursor from screen captures and recordings": "Hide dynamic cursor from captures (may disable NVIDIA Instant Replay via DRM detection)",
   "Free Ctrl+Alt+M and Ctrl+Alt+S for other apps": "Free Ctrl+Alt+M and Ctrl+Alt+S for other apps",
   "Launch FluidCursor in the background when signing in": "Launch FluidCursor in the background when signing in",
   "Hide tray icon; run FluidCursor.exe again to open Settings": "Hide tray icon; run FluidCursor.exe again to open Settings",
@@ -224,5 +224,9 @@
   "Glow width": "Glow width",
   "Glow 2": "Glow 2",
   "Choose second glow color for gradient (right-click to clear)": "Choose second glow color for gradient (right-click to clear)",
-  "Adjust cursor and trail outer glow thickness": "Adjust cursor and trail outer glow thickness"
+  "Adjust cursor and trail outer glow thickness": "Adjust cursor and trail outer glow thickness",
+  "Skin offset X": "Skin offset X",
+  "Skin offset Y": "Skin offset Y",
+  "Shift custom PNG/skin click point horizontally": "Shift custom PNG/skin click point horizontally",
+  "Shift custom PNG/skin click point vertically": "Shift custom PNG/skin click point vertically"
 }

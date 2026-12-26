@@ -706,12 +706,11 @@ bool IsBandAboveSelf(DWORD targetBand, DWORD selfBand) {
     }
 
     if (selfBand == kZbidUIAccess) {
-        // ZBID_UIACCESS (2) sits at the top of the user desktop band hierarchy, strictly above
-        // ZBID_SYSTEM_TOOLS (16), ZBID_IMMERSIVE_RESTRICTED (15), and ZBID_GENUINE_WINDOWS (14).
-        // Only Lock / Above-Lock UX bands (and explicit security processes) sit strictly above it.
-        return targetBand == kZbidLock ||
-               targetBand == kZbidAboveLockUX ||
-               targetBand > kZbidAboveLockUX;
+        // ZBID_UIACCESS (2) sits at the top of the user-desktop band hierarchy, strictly above
+        // ZBID_SYSTEM_TOOLS (16), ZBID_IMMERSIVE_SEARCH (13), and ZBID_ABOVELOCK_UX (18).
+        // Only ZBID_LOCK (17) and explicit security processes sit above it; any unexpected
+        // higher band is still caught by the ground-truth GW_HWNDPREV DWM Z-order walk.
+        return targetBand == kZbidLock;
     }
 
     return targetBand > selfBand;
@@ -1282,6 +1281,7 @@ bool CursorGuard::IsFullscreenAppActive(HWND fg) const {
         std::wstring baseName;
         if (!QueryProcessBaseName(fg, baseName)) return true;
         if (IsBrowserProcessName(baseName.c_str())) return false;
+        if (IsShellHostProcessName(baseName)) return false;
         // Desktop organizer hosts (e.g. Coodesker) are desktop layers, never fullscreen games.
         if (_wcsicmp(baseName.c_str(), L"Coodesker.exe") == 0 ||
             _wcsicmp(baseName.c_str(), L"Coodesker64.exe") == 0) {
@@ -1510,11 +1510,22 @@ bool CursorGuard::IsPointOccludedAboveOverlays(
                 thumbnail ||
                 (GetClassNameW(w, popupCls, 64) > 0 &&
                  (EqualsIgnoreCase(popupCls, L"#32768") ||
+                  EqualsIgnoreCase(popupCls, L"TaskListOverlayWnd") ||
+                  EqualsIgnoreCase(popupCls, L"Windows.UI.Core.CoreWindow") ||
+                  EqualsIgnoreCase(popupCls, L"ControlCenterWindow") ||
+                  EqualsIgnoreCase(popupCls, L"MultitaskingViewFrame") ||
+                  EqualsIgnoreCase(popupCls, L"TaskSwitcherWnd") ||
+                  EqualsIgnoreCase(popupCls, L"TaskSwitcherOverlayWnd") ||
+                  EqualsIgnoreCase(popupCls, L"NotifyIconOverflowWindow") ||
                   EqualsIgnoreCase(popupCls, L"Xaml_WindowedPopupClass") ||
                   EqualsIgnoreCase(popupCls, L"XamlExplorerHostIslandWindow") ||
                   EqualsIgnoreCase(popupCls, L"TopLevelWindowForOverflowXamlIsland")));
-            const int maxLiftAttempts = isShellPopup ? 8 : 3;
-            const ULONGLONG liftCooldownMs = isShellPopup ? 35 : 90;
+            const int maxLiftAttempts = (selfOverlayBand_ == kZbidUIAccess)
+                ? (isShellPopup ? 12 : 4)
+                : (isShellPopup ? 8 : 3);
+            const ULONGLONG liftCooldownMs = (selfOverlayBand_ == kZbidUIAccess)
+                ? (isShellPopup ? 30 : 80)
+                : (isShellPopup ? 35 : 90);
 
             if (w != lastLiftAttemptHwnd_) {
                 lastLiftAttemptHwnd_ = w;

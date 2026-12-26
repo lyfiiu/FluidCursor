@@ -81,7 +81,7 @@
   "Render pointer through the hardware cursor; overlay only draws trails": "直接用 32bpp 硬件光标绘制指针，实现物理 0ms 延迟（仅叠加软件拖尾）",
   "Switch to hardware cursor in Parsec/RDP sessions": "检测到 Parsec / 远程桌面会话时自动切入 0 延迟硬件指针模式",
   "Pause in fullscreen games, but retain effects in fullscreen browser video": "运行全屏游戏时自动暂停，浏览器全屏视频不受影响",
-  "Hide dynamic cursor from screen captures and recordings": "录屏与截图工具捕获画面时自动隐藏动态指针层",
+  "Hide dynamic cursor from screen captures and recordings": "录屏与截图时隐藏动态指针层（开启后可能触发 NVIDIA 即时重放的 DRM 保护而暂停录制）",
   "Free Ctrl+Alt+M and Ctrl+Alt+S for other apps": "关闭后释放 Ctrl+Alt+M 与 Ctrl+Alt+S，避免与其他软件热键冲突",
   "Launch FluidCursor in the background when signing in": "登录 Windows 时自动在后台静默启动 FluidCursor",
   "Hide tray icon; run FluidCursor.exe again to open Settings": "隐藏右下角托盘图标；需要时再次双击 FluidCursor.exe 即可打开设置",
@@ -224,5 +224,9 @@
   "Glow width": "光晕粗细",
   "Glow 2": "渐变光晕",
   "Choose second glow color for gradient (right-click to clear)": "点击设置第二光晕颜色开启渐变（右键清除恢复单色）",
-  "Adjust cursor and trail outer glow thickness": "调节指针与拖尾外侧光晕的扩散粗细"
+  "Adjust cursor and trail outer glow thickness": "调节指针与拖尾外侧光晕的扩散粗细",
+  "Skin offset X": "皮肤水平偏移",
+  "Skin offset Y": "皮肤垂直偏移",
+  "Shift custom PNG/skin click point horizontally": "手动微调自定义 PNG 或光标皮肤的点击落点水平偏移",
+  "Shift custom PNG/skin click point vertically": "手动微调自定义 PNG 或光标皮肤的点击落点垂直偏移"
 }

@@ -25,7 +25,7 @@
   "shakeToLocate": false,
   "cpuRendering": true,
   "gpuAcceleration": true,
-  "excludeFromCapture": true,
+  "excludeFromCapture": false,
   "hardwareCursorMode": false,
   "autoHardwareCursorInRemote": true,
   "remoteCursorScale": 0.55,
@@ -43,5 +43,7 @@
   "customAccent": "#FFFFFF",
   "customGlowColor2": "",
   "customTrailColor": "#3D4454",
-  "customSkinPath": ""
+  "customSkinPath": "",
+  "customSkinOffsetX": 0.00,
+  "customSkinOffsetY": 0.00
 }

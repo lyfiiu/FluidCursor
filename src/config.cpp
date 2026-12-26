@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cwctype>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <iomanip>
@@ -181,6 +183,57 @@ bool GetFileLastWriteTime(const std::wstring& path, FILETIME& ft) {
     }
     ft = data.ftLastWriteTime;
     return true;
+}
+
+std::wstring NormalizeDirPath(std::wstring p) {
+    for (wchar_t& c : p) {
+        if (c == L'/') c = L'\\';
+        else c = static_cast<wchar_t>(std::towlower(c));
+    }
+    while (p.size() > 3 && p.back() == L'\\') p.pop_back();
+    return p;
+}
+
+bool IsPathUnderPrefix(const std::wstring& dir, const std::wstring& prefix) {
+    if (prefix.empty() || dir.size() < prefix.size()) return false;
+    if (dir.compare(0, prefix.size(), prefix) != 0) return false;
+    return dir.size() == prefix.size() || dir[prefix.size()] == L'\\';
+}
+
+bool IsUnderProgramFilesDir(const std::wstring& dir) {
+    const std::wstring normDir = NormalizeDirPath(dir);
+    auto checkEnv = [&](const wchar_t* varName) {
+        wchar_t buf[MAX_PATH]{};
+        DWORD n = GetEnvironmentVariableW(varName, buf, MAX_PATH);
+        if (n == 0 || n >= MAX_PATH) return false;
+        return IsPathUnderPrefix(normDir, NormalizeDirPath(buf));
+    };
+    return checkEnv(L"ProgramFiles") || checkEnv(L"ProgramFiles(x86)") || checkEnv(L"ProgramW6432");
+}
+
+bool IsDirectoryWritable(const std::wstring& dir) {
+    if (dir.empty()) return false;
+    std::wstring probe = dir + L"\\.fc_write_probe_" + std::to_wstring(GetCurrentProcessId()) + L".tmp";
+    HANDLE h = CreateFileW(
+        probe.c_str(),
+        GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr,
+        CREATE_ALWAYS,
+        FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE,
+        nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    CloseHandle(h);
+    return true;
+}
+
+bool IsPortableModeRequested(const std::wstring& exeDir) {
+    wchar_t envBuf[32]{};
+    DWORD n = GetEnvironmentVariableW(L"FLUIDCURSOR_PORTABLE", envBuf, 32);
+    if (n > 0 && n < 32 && wcscmp(envBuf, L"1") == 0) return true;
+    std::wstring flagPath = exeDir + L"\\portable.flag";
+    DWORD attr = GetFileAttributesW(flagPath.c_str());
+    return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) == 0;
 }
 
 } // namespace
@@ -699,6 +752,46 @@ void AppConfig::SyncPresetFromValues() {
 
 ConfigManager::ConfigManager(const std::wstring& path) : path_(path) {}
 
+std::wstring ConfigManager::GetAppDataDirectory() {
+    wchar_t buf[MAX_PATH]{};
+    DWORD n = GetEnvironmentVariableW(L"APPDATA", buf, MAX_PATH);
+    std::wstring base;
+    if (n > 0 && n < MAX_PATH) {
+        base = buf;
+    } else {
+        n = GetEnvironmentVariableW(L"USERPROFILE", buf, MAX_PATH);
+        if (n > 0 && n < MAX_PATH) {
+            base = std::wstring(buf) + L"\\AppData\\Roaming";
+        }
+    }
+    if (base.empty()) return {};
+    std::wstring dir = base + L"\\FluidCursor";
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    return dir;
+}
+
+std::wstring ConfigManager::ResolveConfigPath(const std::wstring& exeDir) {
+    const std::wstring exeCfg = exeDir + L"\\config.json";
+    const bool inProgramFiles = IsUnderProgramFilesDir(exeDir);
+    const bool portable = !inProgramFiles && (IsPortableModeRequested(exeDir) || IsDirectoryWritable(exeDir));
+    if (portable) {
+        return exeCfg;
+    }
+
+    const std::wstring appDataDir = GetAppDataDirectory();
+    if (appDataDir.empty()) {
+        return exeCfg;
+    }
+    const std::wstring userCfg = appDataDir + L"\\config.json";
+    // One-time seamless migration when moving from Program Files / read-only dir to %APPDATA%
+    if (GetFileAttributesW(userCfg.c_str()) == INVALID_FILE_ATTRIBUTES &&
+        GetFileAttributesW(exeCfg.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        CopyFileW(exeCfg.c_str(), userCfg.c_str(), TRUE);
+    }
+    return userCfg;
+}
+
 void ConfigManager::TouchWriteTime() {
     if (GetFileLastWriteTime(path_, lastWriteTime_)) {
         hasWriteTime_ = true;
@@ -785,6 +878,8 @@ bool ConfigManager::Load() {
     ExtractJsonStringArray(content, "disabledProcesses", config_.disabledProcesses);
 
     ExtractJsonString(content, "customSkinPath", config_.customSkinPath);
+    ExtractJsonFloat(content, "customSkinOffsetX", config_.customSkinOffsetX);
+    ExtractJsonFloat(content, "customSkinOffsetY", config_.customSkinOffsetY);
     const bool hasCustomColor = ExtractJsonString(content, "customColor", config_.customColorHex);
     const bool hasCustomAccent = ExtractJsonString(content, "customAccent", config_.customAccentHex);
     if (!ExtractJsonString(content, "customGlowColor2", config_.customGlowColor2Hex)) {
@@ -823,6 +918,8 @@ void ConfigManager::ClampConfig(AppConfig& cfg) {
     cfg.autoHideDelaySec = std::clamp(cfg.autoHideDelaySec, 0.0f, 300.0f);
     cfg.maxTrailNodes    = std::clamp(cfg.maxTrailNodes, 12, 128);
     cfg.remoteCursorScale = std::clamp(cfg.remoteCursorScale, 0.20f, 2.50f);
+    cfg.customSkinOffsetX = std::clamp(cfg.customSkinOffsetX, -60.0f, 60.0f);
+    cfg.customSkinOffsetY = std::clamp(cfg.customSkinOffsetY, -60.0f, 60.0f);
     cfg.hideSystemArrow = true;
     cfg.directionalRecovery = true;
 }
@@ -883,62 +980,91 @@ std::string ConfigManager::ColorRefToHex(COLORREF color) {
 }
 
 bool ConfigManager::Save() const {
-    std::ofstream ofs(path_, std::ios::trunc);
-    if (!ofs.is_open()) return false;
-    ofs << std::fixed << std::setprecision(2);
-    ofs << "{\n";
-    ofs << "  \"language\": \"" << config_.language << "\",\n";
-    ofs << "  \"preset\": \"" << PresetKeyName(config_.preset) << "\",\n";
-    ofs << "  \"cursorStyle\": \"" << CursorStyleKeyName(config_.cursorStyle) << "\",\n";
-    ofs << "  \"trailStyle\": \"" << TrailStyleKeyName(config_.trailStyle) << "\",\n";
-    ofs << "  \"morphAnimation\": \"" << MorphAnimStyleKeyName(config_.morphAnimation) << "\",\n";
-    ofs << "  \"arrowSize\": " << config_.arrowSize << ",\n";
-    ofs << "  \"trailWidth\": " << config_.trailWidth << ",\n";
-    ofs << "  \"trailDurationMs\": " << config_.trailDurationMs << ",\n";
-    ofs << "  \"trailOpacity\": " << config_.trailOpacity << ",\n";
-    ofs << "  \"speedColors\": " << (config_.speedColors ? "true" : "false") << ",\n";
-    ofs << "  \"arrowOpacity\": " << config_.arrowOpacity << ",\n";
-    ofs << "  \"morphStartSpeed\": " << config_.morphStartSpeed << ",\n";
-    ofs << "  \"morphFullSpeed\": " << config_.morphFullSpeed << ",\n";
-    ofs << "  \"slashEffect\": " << (config_.slashEffect ? "true" : "false") << ",\n";
-    ofs << "  \"morphInMs\": " << config_.morphInMs << ",\n";
-    ofs << "  \"morphOutMs\": " << config_.morphOutMs << ",\n";
-    ofs << "  \"enableTrail\": " << (config_.enableTrail ? "true" : "false") << ",\n";
-    ofs << "  \"enableMorph\": " << (config_.enableMorph ? "true" : "false") << ",\n";
-    ofs << "  \"realInvertCursor\": " << (config_.realInvertCursor ? "true" : "false") << ",\n";
-    ofs << "  \"breathingEffect\": " << (config_.breathingEffect ? "true" : "false") << ",\n";
-    ofs << "  \"pauseInFullscreen\": " << (config_.pauseInFullscreen ? "true" : "false") << ",\n";
-    ofs << "  \"clickPulse\": " << (config_.clickPulse ? "true" : "false") << ",\n";
-    ofs << "  \"physicsMotionBlur\": " << (config_.physicsMotionBlur ? "true" : "false") << ",\n";
-    ofs << "  \"shakeToLocate\": " << (config_.shakeToLocate ? "true" : "false") << ",\n";
-    ofs << "  \"cpuRendering\": " << (config_.cpuRendering ? "true" : "false") << ",\n";
-    ofs << "  \"gpuAcceleration\": " << (config_.gpuAcceleration ? "true" : "false") << ",\n";
-    ofs << "  \"excludeFromCapture\": " << (config_.excludeFromCapture ? "true" : "false") << ",\n";
-    ofs << "  \"hardwareCursorMode\": " << (config_.hardwareCursorMode ? "true" : "false") << ",\n";
-    ofs << "  \"autoHardwareCursorInRemote\": " << (config_.autoHardwareCursorInRemote ? "true" : "false") << ",\n";
-    ofs << "  \"remoteCursorScale\": " << config_.remoteCursorScale << ",\n";
-    ofs << "  \"enableHotkeys\": " << (config_.enableHotkeys ? "true" : "false") << ",\n";
-    ofs << "  \"toggleHotkey\": \"" << config_.toggleHotkey << "\",\n";
-    ofs << "  \"settingsHotkey\": \"" << config_.settingsHotkey << "\",\n";
-    ofs << "  \"hideTrayIcon\": " << (config_.hideTrayIcon ? "true" : "false") << ",\n";
-    ofs << "  \"glowStrength\": " << config_.glowStrength << ",\n";
-    ofs << "  \"glowWidth\": " << config_.glowWidth << ",\n";
-    ofs << "  \"sparkParticles\": " << (config_.sparkParticles ? "true" : "false") << ",\n";
-    ofs << "  \"autoHideDelaySec\": " << config_.autoHideDelaySec << ",\n";
-    ofs << "  \"maxTrailNodes\": " << config_.maxTrailNodes << ",\n";
-    ofs << "  \"disabledProcesses\": [";
-    for (size_t i = 0; i < config_.disabledProcesses.size(); ++i) {
-        if (i > 0) ofs << ", ";
-        ofs << "\"" << config_.disabledProcesses[i] << "\"";
+    auto writeAtomic = [&](const std::wstring& dstPath) -> bool {
+        const std::wstring tmpPath = dstPath + L".tmp." + std::to_wstring(GetCurrentProcessId());
+        std::ofstream ofs(tmpPath, std::ios::binary | std::ios::trunc);
+        if (!ofs.is_open()) return false;
+        ofs << std::fixed << std::setprecision(2);
+        ofs << "{\n";
+        ofs << "  \"language\": \"" << config_.language << "\",\n";
+        ofs << "  \"preset\": \"" << PresetKeyName(config_.preset) << "\",\n";
+        ofs << "  \"cursorStyle\": \"" << CursorStyleKeyName(config_.cursorStyle) << "\",\n";
+        ofs << "  \"trailStyle\": \"" << TrailStyleKeyName(config_.trailStyle) << "\",\n";
+        ofs << "  \"morphAnimation\": \"" << MorphAnimStyleKeyName(config_.morphAnimation) << "\",\n";
+        ofs << "  \"arrowSize\": " << config_.arrowSize << ",\n";
+        ofs << "  \"trailWidth\": " << config_.trailWidth << ",\n";
+        ofs << "  \"trailDurationMs\": " << config_.trailDurationMs << ",\n";
+        ofs << "  \"trailOpacity\": " << config_.trailOpacity << ",\n";
+        ofs << "  \"speedColors\": " << (config_.speedColors ? "true" : "false") << ",\n";
+        ofs << "  \"arrowOpacity\": " << config_.arrowOpacity << ",\n";
+        ofs << "  \"morphStartSpeed\": " << config_.morphStartSpeed << ",\n";
+        ofs << "  \"morphFullSpeed\": " << config_.morphFullSpeed << ",\n";
+        ofs << "  \"slashEffect\": " << (config_.slashEffect ? "true" : "false") << ",\n";
+        ofs << "  \"morphInMs\": " << config_.morphInMs << ",\n";
+        ofs << "  \"morphOutMs\": " << config_.morphOutMs << ",\n";
+        ofs << "  \"enableTrail\": " << (config_.enableTrail ? "true" : "false") << ",\n";
+        ofs << "  \"enableMorph\": " << (config_.enableMorph ? "true" : "false") << ",\n";
+        ofs << "  \"realInvertCursor\": " << (config_.realInvertCursor ? "true" : "false") << ",\n";
+        ofs << "  \"breathingEffect\": " << (config_.breathingEffect ? "true" : "false") << ",\n";
+        ofs << "  \"pauseInFullscreen\": " << (config_.pauseInFullscreen ? "true" : "false") << ",\n";
+        ofs << "  \"clickPulse\": " << (config_.clickPulse ? "true" : "false") << ",\n";
+        ofs << "  \"physicsMotionBlur\": " << (config_.physicsMotionBlur ? "true" : "false") << ",\n";
+        ofs << "  \"shakeToLocate\": " << (config_.shakeToLocate ? "true" : "false") << ",\n";
+        ofs << "  \"cpuRendering\": " << (config_.cpuRendering ? "true" : "false") << ",\n";
+        ofs << "  \"gpuAcceleration\": " << (config_.gpuAcceleration ? "true" : "false") << ",\n";
+        ofs << "  \"excludeFromCapture\": " << (config_.excludeFromCapture ? "true" : "false") << ",\n";
+        ofs << "  \"hardwareCursorMode\": " << (config_.hardwareCursorMode ? "true" : "false") << ",\n";
+        ofs << "  \"autoHardwareCursorInRemote\": " << (config_.autoHardwareCursorInRemote ? "true" : "false") << ",\n";
+        ofs << "  \"remoteCursorScale\": " << config_.remoteCursorScale << ",\n";
+        ofs << "  \"enableHotkeys\": " << (config_.enableHotkeys ? "true" : "false") << ",\n";
+        ofs << "  \"toggleHotkey\": \"" << config_.toggleHotkey << "\",\n";
+        ofs << "  \"settingsHotkey\": \"" << config_.settingsHotkey << "\",\n";
+        ofs << "  \"hideTrayIcon\": " << (config_.hideTrayIcon ? "true" : "false") << ",\n";
+        ofs << "  \"glowStrength\": " << config_.glowStrength << ",\n";
+        ofs << "  \"glowWidth\": " << config_.glowWidth << ",\n";
+        ofs << "  \"sparkParticles\": " << (config_.sparkParticles ? "true" : "false") << ",\n";
+        ofs << "  \"autoHideDelaySec\": " << config_.autoHideDelaySec << ",\n";
+        ofs << "  \"maxTrailNodes\": " << config_.maxTrailNodes << ",\n";
+        ofs << "  \"disabledProcesses\": [";
+        for (size_t i = 0; i < config_.disabledProcesses.size(); ++i) {
+            if (i > 0) ofs << ", ";
+            ofs << "\"" << config_.disabledProcesses[i] << "\"";
+        }
+        ofs << "],\n";
+        ofs << "  \"customColor\": \"" << EscapeJsonString(config_.customColorHex) << "\",\n";
+        ofs << "  \"customAccent\": \"" << EscapeJsonString(config_.customAccentHex) << "\",\n";
+        ofs << "  \"customGlowColor2\": \"" << EscapeJsonString(config_.customGlowColor2Hex) << "\",\n";
+        ofs << "  \"customTrailColor\": \"" << EscapeJsonString(config_.customTrailHex) << "\",\n";
+        ofs << "  \"customSkinPath\": \"" << EscapeJsonString(config_.customSkinPath) << "\",\n";
+        ofs << "  \"customSkinOffsetX\": " << config_.customSkinOffsetX << ",\n";
+        ofs << "  \"customSkinOffsetY\": " << config_.customSkinOffsetY << "\n";
+        ofs << "}\n";
+        ofs.flush();
+        const bool good = ofs.good();
+        ofs.close();
+        if (!good) {
+            DeleteFileW(tmpPath.c_str());
+            return false;
+        }
+        if (!MoveFileExW(tmpPath.c_str(), dstPath.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            DeleteFileW(tmpPath.c_str());
+            return false;
+        }
+        return true;
+    };
+
+    if (writeAtomic(path_)) {
+        return true;
     }
-    ofs << "],\n";
-    ofs << "  \"customColor\": \"" << EscapeJsonString(config_.customColorHex) << "\",\n";
-    ofs << "  \"customAccent\": \"" << EscapeJsonString(config_.customAccentHex) << "\",\n";
-    ofs << "  \"customGlowColor2\": \"" << EscapeJsonString(config_.customGlowColor2Hex) << "\",\n";
-    ofs << "  \"customTrailColor\": \"" << EscapeJsonString(config_.customTrailHex) << "\",\n";
-    ofs << "  \"customSkinPath\": \"" << EscapeJsonString(config_.customSkinPath) << "\"\n";
-    ofs << "}\n";
-    return true;
+    const std::wstring appDataDir = GetAppDataDirectory();
+    if (!appDataDir.empty()) {
+        const std::wstring fallbackPath = appDataDir + L"\\config.json";
+        if (fallbackPath != path_ && writeAtomic(fallbackPath)) {
+            path_ = fallbackPath;
+            return true;
+        }
+    }
+    return false;
 }
 
 bool ConfigManager::PollHotReload() {

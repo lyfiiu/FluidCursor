@@ -32,17 +32,43 @@ constexpr CursorVisibilityAction DecideCursorVisibility(
 }
 
 // Shell-owned full-screen surfaces are not full-screen applications. In
-// particular, the Windows 11 Start / Task View surface is hosted by
-// explorer.exe in a captionless MultitaskingViewFrame window. Treating it as
-// a full-screen game would make pauseInFullscreen restore native cursors over
-// the whole desktop whenever the Start menu is opened above a game.
+// particular, the Windows 11 Start / Task View / Alt+Tab surfaces are hosted by
+// explorer.exe in captionless MultitaskingViewFrame / XamlExplorerHostIslandWindow
+// windows. Treating them as full-screen games would make pauseInFullscreen restore
+// native cursors whenever Start, Task View, or Alt+Tab opens.
 constexpr bool IsShellUiWindowClass(std::wstring_view className) noexcept {
     return className == L"Progman" ||
            className == L"WorkerW" ||
            className == L"Shell_TrayWnd" ||
            className == L"Shell_SecondaryTrayWnd" ||
            className == L"MultitaskingViewFrame" ||
-           className == L"TaskSwitcherWnd";
+           className == L"TaskSwitcherWnd" ||
+           className == L"TaskSwitcherOverlayWnd" ||
+           className == L"XamlExplorerHostIslandWindow";
+}
+
+// Windows Shell host processes whose captionless CoreWindow / XAML backdrops
+// (Start, Search, Quick Settings, Task View, Widgets, IME) are OS UI surfaces,
+// never full-screen games or media players.
+constexpr bool IsShellHostProcessName(std::wstring_view exeName) noexcept {
+    auto eq = [](std::wstring_view a, std::wstring_view b) constexpr noexcept {
+        if (a.size() != b.size()) return false;
+        for (size_t i = 0; i < a.size(); ++i) {
+            wchar_t ca = (a[i] >= L'A' && a[i] <= L'Z') ? static_cast<wchar_t>(a[i] + 32) : a[i];
+            wchar_t cb = (b[i] >= L'A' && b[i] <= L'Z') ? static_cast<wchar_t>(b[i] + 32) : b[i];
+            if (ca != cb) return false;
+        }
+        return true;
+    };
+    return eq(exeName, L"explorer.exe") ||
+           eq(exeName, L"SearchHost.exe") ||
+           eq(exeName, L"StartMenuExperienceHost.exe") ||
+           eq(exeName, L"ShellExperienceHost.exe") ||
+           eq(exeName, L"ShellHost.exe") ||
+           eq(exeName, L"TextInputHost.exe") ||
+           eq(exeName, L"Widgets.exe") ||
+           eq(exeName, L"WidgetBoard.exe") ||
+           eq(exeName, L"MicrosoftStartFeedProvider.exe");
 }
 
 // An app-owned cursor (such as Chromium's pan cursor) is hidden with a

@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <string>
 
 namespace Gdiplus {
@@ -125,6 +126,8 @@ enum SliderId : int {
     SLD_MORPH_OUT,
     SLD_AUTO_HIDE,
     SLD_REMOTE_SCALE,
+    SLD_SKIN_OFF_X,
+    SLD_SKIN_OFF_Y,
     SLD_COUNT
 };
 
@@ -147,7 +150,9 @@ constexpr SliderSpec kSliderSpecs[SLD_COUNT] = {
     { L"Morph-in time",    15.0f, 200.0f,  5.0f, true  },
     { L"Morph-out time",   30.0f, 300.0f,  5.0f, true  },
     { L"Idle auto-hide",    0.0f,  30.0f,  1.0f, false },
-    { L"HW pointer size",  20.0f, 250.0f,  5.0f, false }
+    { L"HW pointer size",  20.0f, 250.0f,  5.0f, false },
+    { L"Skin offset X",   -60.0f,  60.0f,  1.0f, false },
+    { L"Skin offset Y",   -60.0f,  60.0f,  1.0f, false }
 };
 
 struct Palette {
@@ -385,6 +390,8 @@ float GetSliderValue(const AppConfig& cfg, int sliderId) {
     case SLD_MORPH_OUT:     return cfg.morphOutMs;
     case SLD_AUTO_HIDE:     return cfg.autoHideDelaySec;
     case SLD_REMOTE_SCALE:  return cfg.remoteCursorScale * 100.0f;
+    case SLD_SKIN_OFF_X:    return cfg.customSkinOffsetX;
+    case SLD_SKIN_OFF_Y:    return cfg.customSkinOffsetY;
     default:                return 0.0f;
     }
 }
@@ -405,6 +412,8 @@ void SetSliderValue(AppConfig& cfg, int sliderId, float val) {
     case SLD_MORPH_OUT:     cfg.morphOutMs = std::round(val); break;
     case SLD_AUTO_HIDE:     cfg.autoHideDelaySec = std::round(val); break;
     case SLD_REMOTE_SCALE:  cfg.remoteCursorScale = std::clamp(std::round(val) / 100.0f, 0.20f, 2.50f); break;
+    case SLD_SKIN_OFF_X:    cfg.customSkinOffsetX = std::clamp(std::round(val), -60.0f, 60.0f); break;
+    case SLD_SKIN_OFF_Y:    cfg.customSkinOffsetY = std::clamp(std::round(val), -60.0f, 60.0f); break;
     default: break;
     }
 }
@@ -445,6 +454,12 @@ std::wstring FormatSliderValue(const AppConfig& cfg, int sliderId) {
         break;
     case SLD_REMOTE_SCALE:
         std::swprintf(buf, 32, L"%d%%", static_cast<int>(std::lround(cfg.remoteCursorScale * 100.0f)));
+        break;
+    case SLD_SKIN_OFF_X:
+        std::swprintf(buf, 32, L"%+d px", static_cast<int>(std::lround(cfg.customSkinOffsetX)));
+        break;
+    case SLD_SKIN_OFF_Y:
+        std::swprintf(buf, 32, L"%+d px", static_cast<int>(std::lround(cfg.customSkinOffsetY)));
         break;
     default:
         break;
@@ -1083,23 +1098,28 @@ void SettingsUI::RebuildLayout() {
             const wchar_t* tip = (i == SLD_GLOW_WIDTH)
                 ? fc::i18n::Tr(L"Adjust cursor and trail outer glow thickness")
                 : fc::i18n::Tr(kSliderSpecs[i].label);
-            add(HitKind::Slider, i, 204, 68 + i * 29, 504, 25, tip);
+            add(HitKind::Slider, i, 204, 67 + i * 26, 504, 23, tip);
         }
-        // Card 2: 5 Morph & Response Sliders
-        for (int i = 0; i < 5; ++i) {
+        // Card 2: 7 Morph, Response & Custom Skin Calibration Sliders
+        for (int i = 0; i < 7; ++i) {
             const int sid = i + 6;
-            const wchar_t* tip = (sid == SLD_REMOTE_SCALE)
-                ? fc::i18n::Tr(L"Adjust hardware pointer size in hardware and remote modes")
-                : fc::i18n::Tr(kSliderSpecs[sid].label);
-            add(HitKind::Slider, sid, 204, 286 + i * 30, 504, 25, tip);
+            const wchar_t* tip = fc::i18n::Tr(kSliderSpecs[sid].label);
+            if (sid == SLD_REMOTE_SCALE) {
+                tip = fc::i18n::Tr(L"Adjust hardware pointer size in hardware and remote modes");
+            } else if (sid == SLD_SKIN_OFF_X) {
+                tip = fc::i18n::Tr(L"Shift custom PNG/skin click point horizontally");
+            } else if (sid == SLD_SKIN_OFF_Y) {
+                tip = fc::i18n::Tr(L"Shift custom PNG/skin click point vertically");
+            }
+            add(HitKind::Slider, sid, 204, 263 + i * 26, 504, 23, tip);
         }
         // Card 3: Trail/Morph master switches (2 cols) + 3 Physics & Interaction toggles (3 cols)
-        add(HitKind::ToggleSwitch, TGL_ENABLE_TRAIL, 204,       488, 247, 38, fc::i18n::Tr(L"Show fluid trail behind fast cursor movement"));
-        add(HitKind::ToggleSwitch, TGL_ENABLE_MORPH, 204 + 257, 488, 247, 38, fc::i18n::Tr(L"Melt cursor smoothly into trail during fast movement"));
+        add(HitKind::ToggleSwitch, TGL_ENABLE_TRAIL, 204,       494, 247, 36, fc::i18n::Tr(L"Show fluid trail behind fast cursor movement"));
+        add(HitKind::ToggleSwitch, TGL_ENABLE_MORPH, 204 + 257, 494, 247, 36, fc::i18n::Tr(L"Melt cursor smoothly into trail during fast movement"));
 
-        add(HitKind::ToggleSwitch, TGL_PHYSICS_BLUR, 204,       536, 162, 40, fc::i18n::Tr(L"Motion blur based on physical movement per frame"));
-        add(HitKind::ToggleSwitch, TGL_CLICK_PULSE,  204 + 171, 536, 162, 40, fc::i18n::Tr(L"Brief scale and glow pulse when left-clicking"));
-        add(HitKind::ToggleSwitch, TGL_SHAKE_LOCATE, 204 + 342, 536, 162, 40, fc::i18n::Tr(L"Enlarge pointer when shaking the mouse rapidly"));
+        add(HitKind::ToggleSwitch, TGL_PHYSICS_BLUR, 204,       538, 162, 38, fc::i18n::Tr(L"Motion blur based on physical movement per frame"));
+        add(HitKind::ToggleSwitch, TGL_CLICK_PULSE,  204 + 171, 538, 162, 38, fc::i18n::Tr(L"Brief scale and glow pulse when left-clicking"));
+        add(HitKind::ToggleSwitch, TGL_SHAKE_LOCATE, 204 + 342, 538, 162, 38, fc::i18n::Tr(L"Enlarge pointer when shaking the mouse rapidly"));
     } else {
         // Card 1: 3 Render Engine Cards (3*162 + 2*9 = 504)
         add(HitKind::EngineCard, 0, 204,       80, 162, 80, fc::i18n::Tr(L"CPU tile rendering: about 5 MB RAM, no GPU driver loaded"));
@@ -1336,9 +1356,9 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
             drawText(fc::i18n::Tr(L"Drag or scroll to tune | live preview"), -1, &fSmall,
                 Gdiplus::RectF(Sf(460.0f), Sf(15.0f), Sf(262.0f), Sf(18.0f)), &sfRight, &brMuted);
 
-            drawCardShell(190, 42,  532, 210, fc::i18n::Tr(L"Size & trail"));
-            drawCardShell(190, 260, 532, 184, fc::i18n::Tr(L"Morph & response"));
-            drawCardShell(190, 452, 532, 154, fc::i18n::Tr(L"Interactions & physics"));
+            drawCardShell(190, 40,  532, 190, fc::i18n::Tr(L"Size & trail"));
+            drawCardShell(190, 236, 532, 216, fc::i18n::Tr(L"Morph & response"));
+            drawCardShell(190, 458, 532, 148, fc::i18n::Tr(L"Interactions & physics"));
         } else {
             drawText(fc::i18n::Tr(L"Engine & system integration"), -1, &fPageTitle,
                 Gdiplus::RectF(Sf(190.0f), Sf(12.0f), Sf(260.0f), Sf(24.0f)), &sfLeft, &brPrimary);
@@ -1698,9 +1718,9 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
 
                 std::wstring vStr = FormatSliderValue(currentCfg_, item.id);
                 Gdiplus::SolidBrush badgeBg(active ? pal.accentSoft : pal.tileBg);
-                FillRoundRect(g, badgeBg, x + w - Sf(68.0f), y + Sf(4.0f), Sf(66.0f), h - Sf(8.0f), Sf(6.0f));
+                FillRoundRect(g, badgeBg, x + w - Sf(68.0f), y + Sf(2.5f), Sf(66.0f), h - Sf(5.0f), Sf(6.0f));
                 drawText(vStr.c_str(), -1, &fMono,
-                    Gdiplus::RectF(x + w - Sf(68.0f), y + Sf(4.0f), Sf(66.0f), h - Sf(8.0f)), &sfCenter,
+                    Gdiplus::RectF(x + w - Sf(68.0f), y + Sf(2.5f), Sf(66.0f), h - Sf(5.0f)), &sfCenter,
                     active ? &brAccent : &brSecondary);
                 break;
             }
@@ -2053,6 +2073,16 @@ bool SettingsUI::PickCustomSkinFile() {
         return false;
     }
     std::wstring chosen(fileBuf);
+    {
+        std::error_code ec;
+        std::filesystem::path absPath = std::filesystem::weakly_canonical(std::filesystem::path(chosen), ec);
+        if (ec || absPath.empty()) {
+            absPath = std::filesystem::absolute(std::filesystem::path(chosen), ec);
+        }
+        if (!ec && !absPath.empty()) {
+            chosen = absPath.wstring();
+        }
+    }
     if (!previewSkin_.LoadFromPath(chosen)) {
         return false;
     }

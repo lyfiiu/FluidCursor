@@ -885,6 +885,12 @@ std::vector<RECT> D3DRenderer::ComputeDisjointOverlayTiles(
         const float maxCursorR = cursorSize * 1.55f + 10.0f * dpi + breathPad + glowPad + 2.0f;
         addBox(snap.headX - maxCursorR, snap.headY - maxCursorR,
                snap.headX + maxCursorR, snap.headY + maxCursorR);
+        if (cfg.cursorStyle == CursorStyle::CustomSkin &&
+            (cfg.customSkinOffsetX != 0.0f || cfg.customSkinOffsetY != 0.0f)) {
+            const float sx = snap.headX + cfg.customSkinOffsetX * dpi;
+            const float sy = snap.headY + cfg.customSkinOffsetY * dpi;
+            addBox(sx - maxCursorR, sy - maxCursorR, sx + maxCursorR, sy + maxCursorR);
+        }
     }
 
     const int trailCount = static_cast<int>(std::min(snap.trail.size(), MotionEngine::kMaxShaderTrailPoints));
@@ -1145,6 +1151,8 @@ bool D3DRenderer::RenderFrame(
     }
     const bool rasterShowArrow = showArrow && !customSkinActive;
     const float skinTargetPx = cfg.arrowSize * snap.dpiScale * snap.clickScale * 1.45f;
+    const float skinHeadX = snap.headX + cfg.customSkinOffsetX * snap.dpiScale;
+    const float skinHeadY = snap.headY + cfg.customSkinOffsetY * snap.dpiScale;
 
     // Active-period eager shrink: if DIB grew > 512x512 during a huge sweep and recent frames for >=0.8s
     // all fit inside a single 256x256 tile, shrink immediately back to 256 KB without waiting for 5s full idle!
@@ -1251,7 +1259,7 @@ bool D3DRenderer::RenderFrame(
                                    staticEligible && cfg.cpuRendering ? nullptr : &gpu_,
                                    backdrop);
         if (customSkinActive && activeSkinFrame && skinOpacity > 0.002f) {
-            CustomSkinManager::CompositeFrame(target, *activeSkinFrame, snap.headX, snap.headY, skinTargetPx, skinOpacity);
+            CustomSkinManager::CompositeFrame(target, *activeSkinFrame, skinHeadX, skinHeadY, skinTargetPx, skinOpacity);
         }
 
         POINT ptDst{ x0, y0 };
@@ -1341,7 +1349,7 @@ bool D3DRenderer::RenderFrame(
 
         rasterizer_.RenderToBuffer(target, snap, cfg, rasterShowArrow, &gpu_, backdrop);
         if (customSkinActive && activeSkinFrame && skinOpacity > 0.002f) {
-            CustomSkinManager::CompositeFrame(target, *activeSkinFrame, snap.headX, snap.headY, skinTargetPx, skinOpacity);
+            CustomSkinManager::CompositeFrame(target, *activeSkinFrame, skinHeadX, skinHeadY, skinTargetPx, skinOpacity);
         }
 
         POINT ptDst{ x0, y0 };

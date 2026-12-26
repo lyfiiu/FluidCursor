@@ -1,5 +1,7 @@
 #include "custom_skin.h"
+#include "config.h"
 
+#include <objbase.h>
 #include <wincodec.h>
 #include <wrl/client.h>
 
@@ -326,8 +328,24 @@ bool CustomSkinManager::LoadAniFile(const std::wstring& filePath, SkinSlot& outS
 }
 
 bool CustomSkinManager::LoadPngFile(const std::wstring& filePath, SkinSlot& outSlot) {
+    struct LocalComGuard {
+        bool needUninit = false;
+        ~LocalComGuard() {
+            if (needUninit) CoUninitialize();
+        }
+    } comGuard;
+
     ComPtr<IWICImagingFactory> factory;
     HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory));
+    if (hr == CO_E_NOTINITIALIZED) {
+        HRESULT initHr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        if (SUCCEEDED(initHr)) {
+            comGuard.needUninit = true;
+        }
+        if (SUCCEEDED(initHr) || initHr == RPC_E_CHANGED_MODE) {
+            hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory));
+        }
+    }
     if (FAILED(hr)) return false;
 
     ComPtr<IWICBitmapDecoder> decoder;
@@ -398,6 +416,26 @@ bool CustomSkinManager::LoadFromPath(const std::wstring& path) {
 
     std::error_code ec;
     std::filesystem::path fp(path);
+    if (!std::filesystem::exists(fp, ec) && fp.is_relative()) {
+        // Resolve relative skin paths against executable directory and %APPDATA%\FluidCursor
+        // so cold-start autostart (where CWD is C:\Windows\System32) still finds the skin.
+        wchar_t exeBuf[MAX_PATH]{};
+        if (GetModuleFileNameW(nullptr, exeBuf, MAX_PATH) > 0) {
+            std::filesystem::path exeCand = std::filesystem::path(exeBuf).parent_path() / fp;
+            if (std::filesystem::exists(exeCand, ec)) {
+                fp = std::move(exeCand);
+            }
+        }
+        if (!std::filesystem::exists(fp, ec)) {
+            const std::wstring appDir = ConfigManager::GetAppDataDirectory();
+            if (!appDir.empty()) {
+                std::filesystem::path appCand = std::filesystem::path(appDir) / fp;
+                if (std::filesystem::exists(appCand, ec)) {
+                    fp = std::move(appCand);
+                }
+            }
+        }
+    }
     if (!std::filesystem::exists(fp, ec)) return false;
 
     std::filesystem::path scanDir;

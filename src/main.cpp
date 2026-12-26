@@ -546,7 +546,7 @@ public:
     int Run(HINSTANCE hInstance, const std::wstring& previewOutPath, const std::wstring& shapesOutPath, const std::wstring& recoveryOutPath, bool openSettingsOnStart) {
         hInstance_ = hInstance;
         uiAccessActive_ = CursorGuard::IsCurrentProcessUIAccess();
-        std::wstring cfgPath = GetExeDirectory() + L"\\config.json";
+        std::wstring cfgPath = ConfigManager::ResolveConfigPath(GetExeDirectory());
         configMgr_ = std::make_unique<ConfigManager>(cfgPath);
         configMgr_->Load();
         fc::i18n::Init(std::filesystem::path(GetExeDirectory()) / L"locales");
@@ -1746,11 +1746,30 @@ private:
     }
 
     void RenderThreadMain() {
+        // Initialize COM on the render thread so WIC PNG decoding for CustomSkin works on cold start
+        struct ScopedComInit {
+            bool initialized = false;
+            ScopedComInit() {
+                HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+                initialized = SUCCEEDED(hr);
+            }
+            ~ScopedComInit() {
+                if (initialized) CoUninitialize();
+            }
+        } comGuard;
+
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
         timeBeginPeriod(1);
 
         HANDLE frameTimer = CreateHighResFrameTimer();
         std::wstring cfgDir = GetExeDirectory();
+        {
+            std::lock_guard<std::mutex> lk(configMutex_);
+            std::filesystem::path cfgP(configMgr_->Path());
+            if (cfgP.has_parent_path()) {
+                cfgDir = cfgP.parent_path().wstring();
+            }
+        }
         HANDLE cfgChangeHandle = FindFirstChangeNotificationW(
             cfgDir.c_str(), FALSE,
             FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME);
