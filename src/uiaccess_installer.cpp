@@ -183,7 +183,15 @@ bool RunHiddenPowerShellScript(const std::wstring& scriptText, DWORD& outExitCod
     WriteFile(hFile, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr);
     CloseHandle(hFile);
 
-    std::wstring cmd = L"powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + ps1Path + L"\"";
+    wchar_t sysDir[MAX_PATH]{};
+    std::wstring psExe = L"powershell.exe";
+    if (GetSystemDirectoryW(sysDir, MAX_PATH) > 0) {
+        std::wstring fullPs = std::wstring(sysDir) + L"\\WindowsPowerShell\\v1.0\\powershell.exe";
+        if (GetFileAttributesW(fullPs.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            psExe = fullPs;
+        }
+    }
+    std::wstring cmd = L"\"" + psExe + L"\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + ps1Path + L"\"";
     std::vector<wchar_t> cmdBuf(cmd.begin(), cmd.end());
     cmdBuf.push_back(L'\0');
 
@@ -201,7 +209,7 @@ bool RunHiddenPowerShellScript(const std::wstring& scriptText, DWORD& outExitCod
         return false;
     }
 
-    WaitForSingleObject(pi.hProcess, 45000);
+    WaitForSingleObject(pi.hProcess, 60000);
     outExitCode = 1;
     GetExitCodeProcess(pi.hProcess, &outExitCode);
     CloseHandle(pi.hThread);
@@ -352,36 +360,104 @@ bool UIAccessInstaller::ConfigureUIAccessInPlace(const std::wstring& targetExe) 
     DWORD attr = GetFileAttributesW(targetExe.c_str());
     if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_DIRECTORY) != 0) return false;
 
-    WaitForExeWriteAccess(targetExe);
-    StripAuthenticodeSignature(targetExe);
+    // Stage manifest embedding + Authenticode signing on a sibling file in the same directory
+    // BEFORE atomically replacing targetExe. This guarantees targetExe is NEVER left in a
+    // half-modified (uiAccess="true" + unsigned) state that triggers ERROR_REFERRAL!
+    const std::wstring stagedExe =
+        DirOfPath(targetExe) + L"\\FluidCursor_uiaccess_stage_" + std::to_wstring(GetCurrentProcessId()) + L".exe";
+    struct StageCleanup {
+        std::wstring path;
+        ~StageCleanup() {
+            if (!path.empty()) DeleteFileW(path.c_str());
+        }
+    } cleanup{ stagedExe };
 
-    // 1. Embed uiAccess="true" manifest directly via pure Win32 Resource API (ZERO Windows SDK / mt.exe needed!)
-    if (!EmbedManifestInExe(targetExe, kUIAccessManifestXml)) {
+    bool stageCopied = false;
+    for (int attempt = 0; attempt < 15; ++attempt) {
+        if (CopyFileW(targetExe.c_str(), stagedExe.c_str(), FALSE)) {
+            stageCopied = true;
+            break;
+        }
+        Sleep(200);
+    }
+    if (!stageCopied) return false;
+
+    WaitForExeWriteAccess(stagedExe);
+    StripAuthenticodeSignature(stagedExe);
+
+    // 1. Embed uiAccess="true" manifest directly on the staged binary via pure Win32 Resource API
+    if (!EmbedManifestInExe(stagedExe, kUIAccessManifestXml)) {
         return false;
     }
 
-    // 2. Create/reuse local-only self-signed code signing certificate & sign targetExe
-    std::wstring escapedTarget = EscapePsSingleQuoted(targetExe);
+    // Give Defender / filesystem filter drivers a brief beat after EndUpdateResourceW before signing
+    WaitForExeWriteAccess(stagedExe);
+
+    // 2. Create/reuse local-only self-signed code signing certificate & sign stagedExe with retry loop
+    //    (retries transient IOException sharing violations when Windows Defender scans the freshly
+    //     modified executable right after EndUpdateResourceW).
+    std::wstring escapedStage = EscapePsSingleQuoted(stagedExe);
     std::wstring psScript =
         L"$ErrorActionPreference = 'Stop'\r\n"
-        L"$target = '" + escapedTarget + L"'\r\n"
+        L"$target = '" + escapedStage + L"'\r\n"
         L"$subject = 'CN=FluidCursor Local UIAccess'\r\n"
-        L"$cert = Get-ChildItem Cert:\\LocalMachine\\My | Where-Object { $_.Subject -eq $subject } | Select-Object -First 1\r\n"
+        L"$now = Get-Date\r\n"
+        L"$cert = Get-ChildItem Cert:\\LocalMachine\\My | Where-Object { $_.Subject -eq $subject -and $_.HasPrivateKey -and $_.NotAfter -gt $now } | Select-Object -First 1\r\n"
         L"if (-not $cert) {\r\n"
         L"  $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject $subject "
         L"-CertStoreLocation 'Cert:\\LocalMachine\\My' -KeyAlgorithm RSA -KeyLength 2048 "
-        L"-HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(5)\r\n"
+        L"-HashAlgorithm SHA256 -NotAfter $now.AddYears(5)\r\n"
         L"}\r\n"
-        L"$cer = Join-Path $env:TEMP 'FluidCursor_LocalUIAccess.cer'\r\n"
-        L"Export-Certificate -Cert $cert -FilePath $cer -Force | Out-Null\r\n"
-        L"Import-Certificate -FilePath $cer -CertStoreLocation 'Cert:\\LocalMachine\\Root' | Out-Null\r\n"
-        L"Import-Certificate -FilePath $cer -CertStoreLocation 'Cert:\\LocalMachine\\TrustedPublisher' | Out-Null\r\n"
-        L"Remove-Item $cer -Force -ErrorAction SilentlyContinue\r\n"
-        L"$sig = Set-AuthenticodeSignature -FilePath $target -Certificate $cert -HashAlgorithm SHA256\r\n"
-        L"if ($sig.Status -ne 'Valid') { throw ('Signature status: ' + $sig.Status) }\r\n";
+        L"$tp = $cert.Thumbprint\r\n"
+        L"$needRoot = -not (Get-ChildItem Cert:\\LocalMachine\\Root | Where-Object { $_.Thumbprint -eq $tp })\r\n"
+        L"$needPub  = -not (Get-ChildItem Cert:\\LocalMachine\\TrustedPublisher | Where-Object { $_.Thumbprint -eq $tp })\r\n"
+        L"if ($needRoot -or $needPub) {\r\n"
+        L"  $cer = Join-Path $env:TEMP ('FluidCursor_LocalUIAccess_' + $PID + '.cer')\r\n"
+        L"  Export-Certificate -Cert $cert -FilePath $cer -Force | Out-Null\r\n"
+        L"  if ($needRoot) { Import-Certificate -FilePath $cer -CertStoreLocation 'Cert:\\LocalMachine\\Root' | Out-Null }\r\n"
+        L"  if ($needPub)  { Import-Certificate -FilePath $cer -CertStoreLocation 'Cert:\\LocalMachine\\TrustedPublisher' | Out-Null }\r\n"
+        L"  Remove-Item $cer -Force -ErrorAction SilentlyContinue\r\n"
+        L"}\r\n"
+        L"$signed = $false\r\n"
+        L"$lastErr = ''\r\n"
+        L"for ($attempt = 1; $attempt -le 20; $attempt++) {\r\n"
+        L"  try {\r\n"
+        L"    $sig = Set-AuthenticodeSignature -FilePath $target -Certificate $cert -HashAlgorithm SHA256\r\n"
+        L"    if ($sig.Status -eq 'Valid') {\r\n"
+        L"      $verify = Get-AuthenticodeSignature -FilePath $target\r\n"
+        L"      if ($verify.Status -eq 'Valid') { $signed = $true; break }\r\n"
+        L"      $lastErr = 'Verify status: ' + $verify.Status\r\n"
+        L"    } else {\r\n"
+        L"      $lastErr = 'Signature status: ' + $sig.Status + ' ' + $sig.StatusMessage\r\n"
+        L"    }\r\n"
+        L"  } catch {\r\n"
+        L"    $lastErr = $_.Exception.Message\r\n"
+        L"  }\r\n"
+        L"  Start-Sleep -Milliseconds 300\r\n"
+        L"}\r\n"
+        L"if (-not $signed) { throw ('Failed to sign UIAccess binary: ' + $lastErr) }\r\n";
 
     DWORD psExit = 1;
-    return RunHiddenPowerShellScript(psScript, psExit) && psExit == 0;
+    if (!RunHiddenPowerShellScript(psScript, psExit) || psExit != 0) {
+        return false;
+    }
+
+    // 3. Atomically swap the fully signed UIAccess binary into targetExe (with retry against AV locks)
+    for (int attempt = 0; attempt < 25; ++attempt) {
+        if (MoveFileExW(stagedExe.c_str(), targetExe.c_str(),
+                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            cleanup.path.clear();
+            return true;
+        }
+        Sleep(200);
+    }
+    for (int attempt = 0; attempt < 10; ++attempt) {
+        if (CopyFileW(stagedExe.c_str(), targetExe.c_str(), FALSE)) {
+            return true;
+        }
+        Sleep(200);
+    }
+    return false;
 }
 
 void UIAccessInstaller::CleanupLocalUIAccessCertAndCursors() {
