@@ -44,6 +44,7 @@ jobs:
           Copy-Item install_uiaccess.ps1 dist\FluidCursor\
           Copy-Item uninstall_uiaccess.ps1 dist\FluidCursor\
           Copy-Item README.md dist\FluidCursor\
+          Copy-Item README.zh-CN.md dist\FluidCursor\
           Copy-Item LICENSE dist\FluidCursor\
           Compress-Archive -Path dist\FluidCursor\* -DestinationPath dist\FluidCursor-win64-portable.zip -Force
           $exeHash = (Get-FileHash build\FluidCursor.exe -Algorithm SHA256).Hash

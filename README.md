@@ -1,176 +1,180 @@
 # FluidCursor
 
-[![Build Windows x64](https://github.com/lyfiiu/FluidCursor/actions/workflows/build.yml/badge.svg)](https://github.com/lyfiiu/FluidCursor/actions/workflows/build.yml)
+**English** | [简体中文](README.zh-CN.md)
+
+[![Build Windows & macOS](https://github.com/lyfiiu/FluidCursor/actions/workflows/build.yml/badge.svg)](https://github.com/lyfiiu/FluidCursor/actions/workflows/build.yml)
 [![Release](https://img.shields.io/github/v/release/lyfiiu/FluidCursor)](https://github.com/lyfiiu/FluidCursor/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-轻量、极致丝滑的 Windows 动态变形指针与流光拖尾桌面工具 — **快速移动时箭头顺滑融进流线拖尾，停下来再自然舒展恢复为箭头**。
+A lightweight, ultra-smooth desktop cursor overlay built with **C++23 and 2D signed distance fields** (with a native **Swift + Metal** universal edition for macOS). During fast motion, the pointer melts seamlessly into a tapered luminous trail and smoothly reforms when you come to rest.
 
-A lightweight Windows cursor overlay built with **C++23 and 2D signed distance fields**. The pointer melts into a tapered trail during fast motion and smoothly returns to its resting shape when you stop. CPU tile rendering and optional Direct3D 11 compute acceleration work together on the same frame.
-
-**Interface languages / 界面语言:** 中文、English、Deutsch、Español、Français、Italiano、Português、Русский. Choose a language in Settings or follow Windows automatically. [Add or edit translations](locales/README.md).
+**Interface languages:** 中文, English, Deutsch, Español, Français, Italiano, Português, Русский. Pick a language from the built-in Settings picker or follow your OS automatically. See [locales/README.md](locales/README.md) to add or improve translations.
 
 ![FluidCursor Morph & Theme Preview](preview.png)
 
-> 离线预览依次展示 **极简雾银 × Skydive 圆角箭头 × 彗星流光**、**冰蓝流光 × 经典带柄箭头 × 霓虹丝带**、**自定义 HEX 霓虹粉 × osu! 圆环准星 × 光点尾迹**、**墨曜高反差 × 极简光点**、**冰蓝流光 × 锐利闪电指针 × 流体虹彩** 以及 **黑白自适应 × 折纸飞机** 的速度变形全过程。
+> Offline GPU/CPU verification sheet showing velocity-driven morphing across presets and styles: **Minimal Silver × Skydive Dart × Liquid Comet**, **Ice Blue × Classic Arrow × Neon Ribbon**, **Custom Neon Pink × osu! Ring × Bead Trail**, **Obsidian × Minimal Dot**, **Ice Blue × Lightning Bolt × Iridescent Fluid**, and **Adaptive B/W × Origami Paper Plane**.
 
 ![FluidCursor Multi-Shape & Custom Style Showcase](shapes_preview.png)
 
-> 第 3 行展示文字竖线（I-Beam）快速移动时平滑收拢融入拖尾，第 4 行展示浏览器和应用中的抓手从张手到握拳的连续形变。
+> Smooth cross-shape SDF transitions across standard system pointers, text I-Beams melting cleanly into trails, and open/closed grab hands detected across browsers and desktop apps.
 
-### 设置面板预览 / Settings UI
+### Settings UI
 
-| 外观预设 / Appearance | 手感微调 / Motion | 引擎与系统 / Engine |
+| Appearance | Motion | Engine & System |
 | :---: | :---: | :---: |
 | ![Appearance Settings](docs/ui_appearance.png) | ![Motion Settings](docs/ui_motion.png) | ![Engine Settings](docs/ui_engine.png) |
 
 ---
 
-## 核心特性 / Highlights
+## Highlights
 
-- **统一 SDF 液态变形融合**
-  - **跨应用抓手**按图案识别浏览器和桌面软件中的张手、握拳指针，支持 Chromium、Qt 等常见手形。按下主键时仅收拢手指，掌心位置和尺寸保持不变，松开后跟随应用指定的指针恢复。图案不匹配、应用自行绘制鼠标或系统拒绝隐藏时，保留原图标。关闭「移动时隐藏原生指针（融合）」后仅显示拖尾。
-  - 完整适配 **标准箭头、小手、文字输入竖线（I-Beam）、四向窗口拉伸箭头（`↔` / `↕` / `↖↘` / `↗↙`）、精密十字准星、四向移动箭头、后台加载旋转环（`AppStarting`）与忙碌加载旋转环（`Wait`）**，打开软件或后台加载转圈时不再突兀切回原生光标；非标准应用自定义光标（如画笔、特殊游戏准星）自动保留原生显示。
-  - **跨形态丝滑过渡**：不同形态切换时在 2D 距离场中连续液态形变（带 145ms 三次缓动与中途折返无跳变倒带）；窗口边缘滑向四角时，双向拉伸箭头直接沿最短角顺滑旋转对准。
-  - **斜边质心液态变形 & 零微移晃动**：低速或轻微左右瞄准时箭头绝对锁定默认倾角、零尾迹不晃眼；高速甩动时箭头前端与底座同步向**斜边视觉质心**收拢融进拖尾，停下按顺/逆时针弧线自然旋正。
-  - **两种拖尾物理引擎 + 最高 128 节点向心样条**：默认采用速度驱动平滑拖尾，也可在设置中一键切换 **物理运动模糊拖尾**（按帧间位移与帧间隔物理映射拖尾长度）；轨迹升级为 **向心 Catmull-Rom 样条（最高 128 节点）**，彻底消除大幅快甩时的段落感。
-- **现代 Fluent 设置面板、游戏画质式预设与深度自定义**：
-  - **现代 Win11 Fluent 左侧导航面板**：自动适配系统深浅色模式，分为「外观预设 / 手感微调 / 引擎与系统」三页，内置实时 SDF 渲染图形预览卡片（指针与拖尾预览与桌面实际渲染 100% 一致）、自定义现代滑块与胶囊开关。
-  - **5 套完整视觉预设 + 自动「自定义」联动**：内置 `冰蓝流光`、`极简雾银`、`霓虹流体`、`墨曜高反差`、`黑白自适应` 5 套完整视觉/手感预设（一键同步配色、指针、拖尾、动画与特效）；修改下方任意视觉或手感参数时自动切入 `自定义` 并完整保留当前配色，像游戏画质设置一样直观透明。
-  - **8 种指针模式（含原生指针与自定义皮肤）**：`skydive`（圆角无柄箭头）、`classic`（经典带柄锐角箭头）、`osu`（osu! 圆环准星）、`dot`（极简悬浮光点）、`paperplane`（双色折纸飞机）、`lightning`（锐利电光闪电指针）、`native`（保留 Windows 原生系统指针并仅叠加流光拖尾）、`customskin`（支持直接导入 `.cur` / 动态 `.ani` / `.png` 自定义皮肤，并自动识别 Bibata、W11-CC 等光标包同目录全套形态）。
-  - **独立开关拖尾与变形 + 实时硬件反色 + 静止呼吸光效**：支持独立关闭/开启「启用流光拖尾」与「移动变形融合」；内置基于 Windows 1-bit 硬件 XOR 掩码的 **实时硬件反色**（自动随背景逐像素实时反色，带 1px 高对比描边防中灰隐身）；支持柔和的 **静止呼吸光效**。
-  - **37 种系统与应用光标形态 + 0 延迟硬件指针**：完整适配标准箭头、小手、I-Beam、四向缩放、抓手/握拳、浏览器中键滚轮平移、缩放镜、表格与角标等 37 种形态；支持全程 0ms 硬件指针（本机自动匹配显示器原生 DPI）及 Parsec/RDP 远程自动 0 延迟切换。
-  - **5 种拖尾风格 + 3 项高速特效**：`comet`（液态彗星流光）、`neon`（霓虹辉光丝带）、`beads`（osu! 光点尾迹）、`minimal`（极细轻盈丝线）、`fluid`（流体虹彩涡流），支持独立开关 **速度分级配色 / 空间斩击 / 火花粒子**。
-  - **晃动鼠标放大定位 + 截图自动隐藏 + 设置面板可视化修改快捷键**：支持防高频点击误触的晃动放大定位、一键在截屏/录屏中隐藏指针叠层（`WDA_EXCLUDEFROMCAPTURE`）、在设置面板点击直接录制修改全局快捷键、以及按前景进程名自动暂停的 `disabledProcesses` 黑名单。
-  - **多平台与 8 语言支持**：内置简体中文、English、Deutsch、Español、Français、Italiano、Português、Русский 8 种界面语言；仓库同时收录原生 Swift + Metal 的 [macOS 版移植](macos/)。
-  - **隐藏系统托盘图标 & 平滑静止自动隐藏**：支持一键隐藏托盘图标与 1 ~ 30 秒无操作渐隐恢复，隐藏期间 0% CPU / 0% GPU。
-- **渲染与性能**
-  - **CPU 与 GPU 可以同时工作**。程序将画面划分为 16×16 像素的图块，只绘制指针、拖尾和点击波纹覆盖的部分。火花由 CPU 最后统一合成。
-  - **按轨迹范围更新窗口**。日常移动使用一个透明窗口，大幅甩动时将轨迹拆成多个互不重叠的区域，通过 `UpdateLayeredWindow` 提交。静止形态平移时可复用已经绘好的指针。
-  - **按需加载 Direct3D 11**。计算着色器在构建时编译并嵌入程序。启用 GPU 会额外占用驱动和缓冲区内存，空闲时释放较大的图块缓冲区。
-  - **原生兼容 Win11 自动隐藏任务栏**：为叠层窗口设置 `NonRudeHWND` 属性并在自动隐藏任务栏边缘自动留出 1px 触发间隙，在最大化/全屏软件下依然可顺畅呼出任务栏。
-- **全面系统界面覆盖与防丢光标守卫**：
-  - **免提权直通任务栏与系统设置**：通过实机 `GW_HWNDPREV` 实时 Z-Order 与 `GetWindowBand` 精准判断，不再对 Win11 任务栏、系统托盘弹窗、Windows 设置、微软商店、计算器、终端等普通同级系统界面误退让。
-  - **内置一键系统界面覆盖（UIAccess，无需安装 Windows SDK）**：在设置面板点击按钮即可自动将 `uiAccess="true"` 清单嵌入并本机自签名安装到 `C:\Program Files\FluidCursor`，合法进入 `ZBID_UIACCESS` 层级直接覆盖开始菜单、Win11 控制栏、系统输入法选字框与打开方式窗口，并支持随时一键彻底卸载与清理证书。
-  - **内核阻塞守卫进程（`--cursor-guardian`）**：平时 0% CPU 休眠等待，即便被任务管理器强杀也会在 1ms 内自动调用 `SPI_SETCURSORS` 还原全部系统鼠标图标；另附 `restore_cursor.ps1` 一键恢复脚本。
+- **Unified 2D SDF Liquid Morphing**
+  - **37 System & App Cursor Shapes**: Adapts arrow, pointing hand, I-Beam, 4-axis window resize arrows, crosshair, 4-way move, animated `AppStarting` / `Wait` spinners, Chromium/Qt open & closed grab hands, middle-click autoscroll pan indicators, zoom lenses, spreadsheet cell crosses, and drag badges. Unrecognized custom app cursors (e.g., art brushes or game reticles) remain native.
+  - **Seamless Cross-Shape Transitions**: 145 ms cubic-eased SDF morphing with zero-jump reversal and shortest-arc angle rotation when gliding along window borders and corners.
+  - **Zero Micro-Jitter at Rest**: Stationary and slow aiming keeps the resting cursor sharp with zero trail; fast sweeps melt smoothly into a centripetal Catmull-Rom spline (up to 128 nodes) using either velocity-driven trails or **physical per-frame shutter motion blur**.
+- **Modern Fluent Settings UI & Deep Customization**
+  - **Dark / Light Adaptive Native UI**: Three-tab layout (*Appearance*, *Motion*, *Engine & System*) with live SDF-rendered graphical preview cards and a custom theme-matched language picker.
+  - **5 Built-In Visual Presets + Automatic Custom Mode**: One-click switching between *Ice Blue*, *Minimal Silver*, *Neon Fluid*, *Obsidian*, and *Adaptive B/W*; editing any visual or motion parameter automatically switches to *Custom* while keeping all your values intact.
+  - **8 Pointer Modes**: `skydive`, `classic`, `osu`, `dot`, `paperplane` (two-tone folded origami), `lightning`, `native` (keep OS pointer + overlay trail only), and `customskin` (import `.cur`, animated `.ani`, or `.png` skins with automatic cursor-pack folder discovery and manual X/Y click-point offset calibration).
+  - **5 Trail Styles + Speed Effects + Glow Gradient**: `comet`, `neon`, `beads`, `minimal`, and `fluid` (iridescent vortex), independent toggles for **Speed Colors**, **Space Slash**, **Spark Particles**, **Enable Trail**, **Enable Morph**, **Breathing Glow**, adjustable **Glow Width (`30%–300%`)**, and optional **2-color glow gradient**.
+  - **Subpixel Anti-Aliased Real-Time Invert**: Samples desktop pixels asynchronously off-thread (`512×512` screen-space patch) to invert the background beneath the cursor at full subpixel sharpness—zero 1-bit jagged edges and zero frame drops.
+  - **0 ms Hardware Cursor & Remote Streaming Support**: Optional 32bpp ARGB hardware pointer mode with automatic DPI matching locally and automatic switching with independent scaling for Parsec / RDP sessions (plus virtual display support such as Apollo SudoVDA).
+  - **Everyday Ergonomics**: Shake-to-locate enlargement, idle auto-hide (`1–30 s`, 0% CPU/GPU while hidden), optional capture exclusion (`WDA_EXCLUDEFROMCAPTURE`, disabled by default for full NVIDIA Instant Replay compatibility), live hotkey rebinding, tray icon hiding, and per-process auto-pause blacklist (`disabledProcesses`).
+- **Hybrid CPU + D3D11 Compute Tile Engine**
+  - Divides active dirty regions into 16×16 pixel tiles, updating only pixels touched by the pointer, trail, or click ripple via disjoint `UpdateLayeredWindow` tiles.
+  - Supports **CPU + GPU Hybrid** (default, ~11 MB VRAM), **CPU-only** (~5 MB RAM, 0 VRAM, `d3d11.dll` unloaded), and **GPU-first** with instant same-frame CPU fallback.
+  - Native Windows 11 auto-hide taskbar compatibility (`NonRudeHWND` + 1 px edge trigger inset).
+- **System UI Overlay (UIAccess) & Kernel-Safe Cursor Guardian**
+  - Portable builds work over the taskbar, system settings, and everyday desktop apps with no elevation.
+  - Built-in one-click **UIAccess** installer (no Windows SDK required) places a locally self-signed copy in `C:\Program Files\FluidCursor` (persisting your settings in `%APPDATA%\FluidCursor\config.json`) so the pointer renders cleanly over the Start Menu, Quick Settings, Search, Taskbar thumbnails, Alt+Tab / Task View, and system IME windows.
+  - Background `--cursor-guardian` watchdog (with Job Object breakaway) sleeps at 0% CPU and restores native Windows cursors within 1 ms if the process is ever forcibly terminated.
+- **Native macOS Universal Edition**
+  - Feature-aligned **Swift + Metal** universal (`arm64` + `x86_64`) build for macOS 14+ with 6 presets + legacy themes, 8 cursor styles, 5 trail styles, multi-shape detection, glow width & gradient, physics motion blur, shake-to-locate, fullscreen auto-pause, capture exclusion, and a three-tab native Settings window. See [macos/README.md](macos/README.md).
 
 ---
 
-## 快速上手 / Quick Start
+## Quick Start
 
-1. 前往 [Releases](https://github.com/lyfiiu/FluidCursor/releases/latest) 下载对应系统安装包：
-   - **Windows 10/11 (x64)**：下载 `FluidCursor-win64-portable.zip` 解压后运行 `FluidCursor.exe`
-   - **macOS 14+ (Apple Silicon & Intel 通用版)**：下载 `FluidCursor-macos-universal.zip` 解压后打开 `FluidCursor.app`（详细说明与源码见 [macos/README.md](macos/README.md)）
-2. Windows 启动后出现在右下角系统托盘（若程序已在运行，再次双击可直接唤出设置面板）。
-3. 全局快捷键：
-   - **`Ctrl + Alt + M`**：一键暂停 / 恢复动态变形特效
-   - **`Ctrl + Alt + S`**：随时打开设置面板（隐藏托盘图标后也能快速唤出）
-4. **双击右下角托盘图标**打开原生图形设置面板，拖动滑块与调色盘实时生效；**右键托盘图标**可快速切换主题、指针/拖尾样式、自动隐藏与开机自启。
+1. Download the package for your OS from [GitHub Releases](https://github.com/lyfiiu/FluidCursor/releases/latest):
+   - **Windows 10/11 (x64)**: Download `FluidCursor-win64-portable.zip`, extract, and run `FluidCursor.exe`.
+   - **macOS 14+ (Apple Silicon & Intel)**: Download `FluidCursor-macos-universal.zip`, extract, and open `FluidCursor.app` (details in [macos/README.md](macos/README.md)).
+2. Double-click the system tray icon (or press **`Ctrl + Alt + S`**) to open Settings; right-click for quick switching.
+3. Global shortcuts:
+   - **`Ctrl + Alt + M`**: Pause / resume cursor effects
+   - **`Ctrl + Alt + S`**: Open Settings (also re-running `FluidCursor.exe` focuses Settings if the tray icon is hidden)
 
-### 选择渲染方式
+### Choosing a Render Mode (Windows)
 
-按 `Ctrl + Alt + S` 或双击托盘图标，在设置窗口左侧切换至 **「引擎与系统」**，即可一键切换三种渲染模式，更改立即生效并保存到配置文件：
+Open Settings (`Ctrl + Alt + S`) → **Engine**:
 
-| 模式 | `cpuRendering` | `gpuAcceleration` | 工作方式 |
-| --- | --- | --- | --- |
-| **CPU + GPU 混渲（推荐）** | `true` | `true` | 默认。小范围移动由 CPU 处理，大幅高速拖尾由两者同帧分块协作（约 11 MB 显存，4K 流体千帧流畅）；显卡忙或未就绪时由 CPU 无缝补完当前帧。 |
-| **仅 CPU** | `true` | `false` | 全部图块由 CPU 绘制（约 5 MB 内存，0 显存），关闭 GPU 时卸载 `d3d11.dll`，适合极致轻量与办公省电场景。 |
-| **仅 GPU** | `false` | `true` | 优先由 GPU 计算着色器绘制图块，CPU 仅负责轨迹准备与合成，显卡满载或超时自动回退 CPU。 |
+| Mode | `cpuRendering` | `gpuAcceleration` | Behavior |
+| --- | :---: | :---: | --- |
+| **CPU + GPU Hybrid (Recommended)** | `true` | `true` | Default. CPU handles small idle/slow frames while CPU and GPU share large fast sweeps (~11 MB VRAM), with instant CPU fallback if the GPU is busy. |
+| **CPU Only** | `true` | `false` | All tiles rendered on CPU (~5 MB RAM, 0 VRAM); `d3d11.dll` is unloaded. Ideal for minimal footprint and battery life. |
+| **GPU First** | `false` | `true` | Prioritizes D3D11 compute tiles with automatic CPU fallback if unavailable or busy. |
 
-### 系统要求
+### System Requirements
 
-- Windows 10 (1803+) / Windows 11 64-bit
-- GPU 加速需要支持 Direct3D 11 功能级别 11_0 的硬件。仅使用 CPU 渲染时无需该功能。
+- **Windows**: Windows 10 (1803+) or Windows 11 64-bit. Direct3D 11 feature level 11_0 is optional (only needed when GPU acceleration is enabled).
+- **macOS**: macOS 14.0+ (Apple Silicon or Intel, Metal-capable GPU).
 
 ---
 
-## 配置参数 (`config.json`)
+## Configuration (`config.json`)
 
-| 参数 | 默认值 | 说明 |
+Portable Windows installs read and save `config.json` next to `FluidCursor.exe`. UIAccess installs under `Program Files` (or any read-only folder) automatically store and migrate user settings to `%APPDATA%\FluidCursor\config.json` (set `FLUIDCURSOR_PORTABLE=1` or place a `portable.flag` file beside the exe in a writable folder to force portable storage). Edits hot-reload immediately.
+
+| Key | Default | Description |
 | --- | --- | --- |
-| `cpuRendering` | `true` | CPU 参与图块绘制。和 `gpuAcceleration` 同时开启时协作绘制同一帧。 |
-| `gpuAcceleration` | `true` | 启用 Direct3D 11 计算着色器。旧配置缺少这两项时默认双开，手动将两项均设为 `false` 时保留 CPU 渲染。 |
-| `preset` | `"skydive"` | 快捷视觉预设：`skydive`（冰蓝流光）/ `mist`（极简雾银）/ `fluid`（霓虹流体）/ `obsidian`（墨曜高反差）/ `invert`（黑白自适应）/ `custom`（修改任意视觉或手感参数时自动切入自定义） |
-| `cursorStyle` | `"skydive"` | 指针样式：`skydive`（圆角无柄）/ `classic`（经典带柄）/ `osu`（圆环准星）/ `dot`（悬浮光点）/ `paperplane`（折纸飞机）/ `lightning`（闪电指针）/ `native`（原生系统指针）/ `customskin`（自定义皮肤） |
-| `enableTrail` | `true` | 是否渲染高速移动时的流光拖尾（可独立关闭） |
-| `enableMorph` | `true` | 移动时是否将指针融化变形进拖尾（关闭后移动时保持完整光标形态） |
-| `realInvertCursor` | `false` | 启用 Windows 1-bit 硬件 XOR 实时背景反色光标（`invert` 预设默认开启） |
-| `breathingEffect` | `false` | 鼠标静止时呈现柔和的正弦呼吸微光脉动 |
-| `customSkinPath` | `""` | 自定义光标皮肤路径（支持 `.cur` / 动态 `.ani` / `.png` 及同目录光标包自动匹配） |
-| `trailStyle` | `"comet"` | 拖尾风格：`comet`（彗星流光）/ `neon`（霓虹丝带）/ `beads`（osu! 光点）/ `minimal`（极细丝线）/ `fluid`（流体虹彩涡流） |
-| `morphAnimation` | `"grow"` | 变形与恢复动画：`grow`（顺势收展，默认）/ `spin`（经典弧线旋正） |
-| `arrowSize` | `22.0` | 静止指针逻辑尺寸（DIP，自动按各屏幕 DPI 缩放） |
-| `trailWidth` | `10.5` | 拖尾头部直径（DIP） |
-| `trailDurationMs` | `175.0` | 拖尾存留时长（毫秒；在物理运动模糊模式下作为快门曝光倍率基准） |
-| `trailOpacity` | `0.42` | 拖尾基础不透明度（`0.05` ~ `1.0`） |
-| `speedColors` | `true` | 速度分级配色。拖尾从两侧的主题色渐变到白色中心，速度越快，白色区域越宽、拖尾越实。按 `Ctrl + Alt + S` 在「外观与高速特效」中单独开关。 |
-| `arrowOpacity` | `0.94` | 静止指针不透明度（`0.20` ~ `1.0`） |
-| `morphStartSpeed` | `240.0` | 开始变形融入拖尾的速度阈值（逻辑 px/s，低于此值零尾迹） |
-| `morphFullSpeed` | `1050.0` | 完全融进拖尾的速度阈值（逻辑 px/s） |
-| `slashEffect` | `true` | 空间斩击。高速时高光沿轨迹向后延伸，随速度加宽，两侧柔和淡出。可在设置的「外观与高速特效」中单独开关。 |
-| `morphInMs` | `60.0` | 加速融入拖尾的过渡时间（毫秒） |
-| `morphOutMs` | `120.0` | 停下恢复指针的过渡时间（毫秒） |
-| `pauseInFullscreen` | `true` | 全屏游戏和独立播放器自动暂停。Chrome、Edge、Firefox 等常见浏览器的网页全屏继续显示流动指针，播放器主动隐藏指针时仍跟随隐藏。未识别的浏览器可关闭此项。 |
-| `clickPulse` | `true` | 点击时微缩按压与柔和光环反馈 |
-| `physicsMotionBlur` | `false` | 启用物理运动模糊模式（按真实快门曝光窗口与瞬时速度生成不拖沓的物理运动模糊拖尾） |
-| `shakeToLocate` | `false` | 快速晃动鼠标时平滑放大指针便于在大屏/多屏下快速定位 |
-| `excludeFromCapture` | `false` | 开启后通过 `WDA_EXCLUDEFROMCAPTURE` 在截图与录屏软件中自动隐藏自定义指针图层 |
-| `hardwareCursorMode` | `false` | 开启后全程使用定制 32bpp ARGB（或 1-bit 硬件反色）硬件指针，本机自动按当前屏幕 DPI 1:1 渲染（物理 0ms 延迟，特效层仅绘制拖尾与点击波纹） |
-| `autoHardwareCursorInRemote` | `true` | 检测到 Parsec 或 Windows 远程桌面（RDP）串流时自动切换 0 延迟定制硬件指针，远程跟手且永不丢鼠标 |
-| `remoteCursorScale` | `0.55` | 远程桌面（Parsec / RDP）硬件指针缩放倍率（`0.20` ~ `2.50`），仅在远程会话中用于抵消客户端二次 DPI 放大 |
-| `enableHotkeys` | `true` | 是否注册全局快捷键（关闭可彻底避免与其他软件快捷键冲突） |
-| `toggleHotkey` | `"Ctrl+Alt+M"` | 暂停 / 恢复特效的全局快捷键（支持 `Ctrl`/`Alt`/`Shift`/`Win` + 字母/数字/`F1`~`F24`） |
-| `settingsHotkey` | `"Ctrl+Alt+S"` | 打开设置面板的全局快捷键 |
-| `hideTrayIcon` | `false` | 隐藏系统托盘图标（可按快捷键或再次运行 `FluidCursor.exe` 唤出设置） |
-| `glowStrength` | `0.18` | 柔光外晕强度（`0.0` ~ `1.0`） |
-| `sparkParticles` | `true` | 火花粒子。高速移动时，柔和的短光痕沿拖尾两侧散开，随拖尾时长衰减，最多同时显示 32 颗。可在设置的「外观与高速特效」中单独开关。 |
-| `autoHideDelaySec` | `0.0` | 静止自动隐藏延迟（秒，`0` 为关闭，如 `3.0` 表示无操作 3 秒平滑渐隐） |
-| `maxTrailNodes` | `48` | 轨迹样条节点上限（`12` ~ `128`，调高可消除快甩弧线段落感，低配核显可调低降负载） |
-| `disabledProcesses` | `[]` | 进程黑名单数组（如 `["League of Legends.exe"]`），前台为指定窗口（含无边框全屏游戏）时自动暂停 |
-| `customColor` | `"#DCE4F0"` | 自定义模式（`preset: "custom"`）指针主体 HEX 颜色 |
-| `customAccent` | `"#7EC8FF"` | 自定义模式描边与拖尾光晕 HEX 强调色 |
-| `customTrailColor` | `""` | 自定义模式拖尾核心 HEX 颜色（留空自动由主体色与强调色混合） |
+| `language` | `"auto"` | Interface language (`auto`, `zh-CN`, `en`, `de`, `es`, `fr`, `it`, `pt`, `ru`). |
+| `preset` | `"invert"` | Visual preset: `skydive`, `mist`, `fluid`, `obsidian`, `invert`, or `custom`. |
+| `cursorStyle` | `"skydive"` | Pointer shape: `skydive`, `classic`, `osu`, `dot`, `paperplane`, `lightning`, `native`, or `customskin`. |
+| `trailStyle` | `"minimal"` | Trail renderer: `comet`, `neon`, `beads`, `minimal`, or `fluid`. |
+| `morphAnimation` | `"spin"` | Morph style: `grow` (stretch along shape) or `spin` (align to motion and arc back). |
+| `arrowSize` | `22.0` | Resting pointer size in logical DIPs (`12–56`). |
+| `trailWidth` | `16.0` | Trail head diameter in logical DIPs (`3–32`). |
+| `trailDurationMs` | `145.0` | Trail lifetime in milliseconds (`60–600`; shutter exposure scale in motion-blur mode). |
+| `trailOpacity` | `0.46` | Peak trail opacity (`0.05–1.0`). |
+| `arrowOpacity` | `0.94` | Resting pointer opacity (`0.20–1.0`). |
+| `glowStrength` | `0.14` | Outer glow intensity (`0.0–1.0`). |
+| `glowWidth` | `1.00` | Outer glow thickness multiplier (`0.30–3.00`). |
+| `morphStartSpeed` | `260.0` | Speed threshold (DIPs/s) to begin morphing (`40–1200`). |
+| `morphFullSpeed` | `1050.0` | Speed threshold (DIPs/s) for full trail fusion (`morphStartSpeed + 120` to `4000`). |
+| `morphInMs` / `morphOutMs` | `70.0` / `125.0` | Transition durations into trail and back to resting shape (ms). |
+| `enableTrail` / `enableMorph` | `true` / `true` | Independently enable or disable fluid trails and cursor morphing. |
+| `realInvertCursor` | `true` | Subpixel anti-aliased real-time background-inverting cursor. |
+| `breathingEffect` | `false` | Gentle sinusoidal breathing glow pulse while resting. |
+| `speedColors` / `slashEffect` / `sparkParticles` | `false` | High-speed white-hot core, directional blade flare, and spark particles. |
+| `physicsMotionBlur` | `false` | Frame-displacement physical shutter motion blur trail mode. |
+| `clickPulse` | `true` | Subtle press shrink and expanding click glow ripple. |
+| `shakeToLocate` | `false` | Enlarge pointer when shaking the mouse rapidly. |
+| `pauseInFullscreen` | `true` | Auto-pause in fullscreen games while keeping effects active in browser fullscreen video. |
+| `excludeFromCapture` | `false` | Apply `WDA_EXCLUDEFROMCAPTURE` to hide the overlay from captures (off by default because NVIDIA Instant Replay treats capture-excluded windows as DRM-protected content). |
+| `cpuRendering` / `gpuAcceleration` | `true` / `true` | Toggle CPU and D3D11 compute tile rendering. |
+| `hardwareCursorMode` | `false` | Render pointer as a 32bpp ARGB hardware cursor (0 ms latency; overlay draws trails only). |
+| `autoHardwareCursorInRemote` / `remoteCursorScale` | `true` / `0.55` | Auto-enable hardware cursor mode in Parsec/RDP with scale factor (`0.20–2.50`). |
+| `enableHotkeys` / `toggleHotkey` / `settingsHotkey` | `true` / `"Ctrl+Alt+M"` / `"Ctrl+Alt+S"` | Global shortcut configuration. |
+| `hideTrayIcon` | `false` | Hide system tray icon (reopen Settings via hotkey or re-launching `FluidCursor.exe`). |
+| `autoHideDelaySec` | `0.0` | Fade pointer out after N idle seconds (`0` disables). |
+| `maxTrailNodes` | `48` | Spline node limit (`12–128`). |
+| `disabledProcesses` | `[]` | Foreground executable names where FluidCursor pauses automatically (e.g. `["League of Legends.exe"]`). |
+| `customColor` / `customAccent` / `customGlowColor2` / `customTrailColor` | HEX strings | Custom pointer fill, glow/rim color, optional 2nd gradient glow color, and trail core color. |
+| `customSkinPath` | `""` | Path to a `.cur`, `.ani`, `.png` file or cursor-pack folder when `cursorStyle` is `customskin`. |
+| `customSkinOffsetX` / `customSkinOffsetY` | `0.0` / `0.0` | Manual click-point offset in logical DIPs (`-60` to `+60`) for custom skins. |
 
 ---
 
-## 一键覆盖开始菜单 / 控制栏 / 系统输入法（UIAccess 模式）
+## System UI Overlay (UIAccess Mode)
 
-默认绿色便携版免安装即可覆盖任务栏、托盘弹窗、Windows 设置与日常应用；如果你还希望指针**直接渲染在开始菜单、Win11 控制栏与系统自带输入法选字框之上**，直接打开设置面板点击 **「一键启用系统界面覆盖」** 即可（内置原生 Win32 资源写入，**无需安装 Windows SDK 或任何外部工具**，仅在本地生成自签名证书并安装至 `C:\Program Files\FluidCursor`，随时可在设置中一键彻底卸载）。
+Standard portable builds render above the taskbar, tray popups, Windows Settings, and regular apps without administrator rights. To also draw above the **Start Menu, Quick Settings, Taskbar Search, Alt+Tab / Task View, and system IME candidate windows**, open Settings → **Engine** and click **Enable overlay** (embeds the `uiAccess="true"` manifest via pure Win32 APIs and signs a local-only self-signed certificate into `C:\Program Files\FluidCursor`—no Windows SDK required, and fully uninstallable from Settings at any time).
 
-设置面板和安装脚本都会保留安装目录中已有的 `config.json`。只有目标配置不存在时，才从便携版导入设置。更新时请直接运行新版安装脚本，先卸载会删除安装目录及其中的设置。
-
-也支持通过脚本安装或卸载：
+Command-line install / uninstall scripts are also included:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\install_uiaccess.ps1
-# 卸载与移除本地自签名证书：
+# Uninstall Program Files copy and remove local self-signed certificate:
 powershell -ExecutionPolicy Bypass -File .\uninstall_uiaccess.ps1
 ```
 
 ---
 
-## 从源码编译 / Build from Source
+## Build from Source
 
-需要 Visual Studio 2022（含「使用 C++ 的桌面开发」工作负载）与 Windows 10/11 SDK：
+### Windows
+
+Requires Visual Studio 2022 (*Desktop development with C++*) and Windows 10/11 SDK:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-编译产物输出到 `build\FluidCursor.exe`。离线预览和硬件指针图像都由 CPU 绘制。生成预览图可运行以下命令。
+Outputs `build\FluidCursor.exe`. Run the localization and layout audit (all 8 languages × 4 DPIs):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\test_localization.ps1
+```
+
+Generate offline verification sheets:
 
 ```powershell
 .\build\FluidCursor.exe --render-preview preview.png --render-shapes shapes_preview.png
 ```
 
-运行过 `build.ps1` 生成着色器头文件后，可在 Visual Studio 的 x64 开发者 PowerShell 中对比三种模式。测试比较画面像素，并统计离屏绘制与回读耗时，不涵盖桌面合成和显示延迟。
+### macOS
 
-```powershell
-Push-Location build
-cl.exe /nologo /std:c++23preview /EHsc /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /DWIN32_LEAN_AND_MEAN /Fehybrid_tiles.exe ..\tests\hybrid_tiles.cpp ..\src\config.cpp ..\src\motion_engine.cpp ..\src\sdf_rasterizer.cpp ..\src\gpu_tiles.cpp user32.lib
-.\hybrid_tiles.exe --require-gpu
-Pop-Location
+Requires macOS 14+ and Xcode Command Line Tools:
+
+```bash
+cd macos
+ARCH=universal ./build.sh
+./build/FluidCursor.app/Contents/MacOS/FluidCursor --selftest
 ```
+
+---
+
+## Contributing
+
+Contributions, bug reports, and translations are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 
 ---
 
