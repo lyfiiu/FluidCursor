@@ -112,6 +112,16 @@ struct SettingsLayoutTest {
                         ui.RebuildLayout();
                         const int width = ui.S(740), height = ui.S(620);
                         std::vector<std::pair<SettingsUI::TextBounds, std::wstring>> seen;
+                        // Left rail text columns: icon tabs start after the icon (x+38),
+                        // while the icon-less rows (Effects, Language, bottom actions)
+                        // keep the plain x+12 text edge.
+                        std::vector<std::pair<std::wstring, SettingsUI::TextBounds>> plainLabels;
+                        const std::vector<std::wstring> iconTabLabels{
+                            fc::i18n::Tr(L"Appearance"), fc::i18n::Tr(L"Motion"), fc::i18n::Tr(L"Engine")};
+                        const std::vector<std::wstring> plainRailLabels{
+                            fc::i18n::Tr(L"Effects"), fc::i18n::Tr(L"Language"),
+                            fc::i18n::Tr(L"Restore defaults"), fc::i18n::Tr(L"Open config file"),
+                            fc::i18n::Tr(L"Restore cursors"), fc::i18n::Tr(L"Check for updates")};
                         ui.PaintCanvas(dc, width, height, [&](std::wstring_view label,
                                          SettingsUI::TextBounds bounds, bool fits) {
                             ++checks;
@@ -135,7 +145,32 @@ struct SettingsLayoutTest {
                                 }
                             }
                             seen.emplace_back(bounds, std::wstring(label));
+                            if (std::find(plainRailLabels.begin(), plainRailLabels.end(), label) != plainRailLabels.end()) {
+                                plainLabels.emplace_back(std::wstring(label), bounds);
+                            }
+                            if (std::find(iconTabLabels.begin(), iconTabLabels.end(), label) != iconTabLabels.end()) {
+                                ++checks;
+                                if (std::abs(bounds.x - ui.Sf(12.0f + 38.0f)) > 0.6f) {
+                                    ++failures;
+                                    std::fwprintf(stderr, L"Icon tab label left the x+38 column: %ls, DPI %u, tab %d, x %.2f: %ls\n",
+                                                  id.c_str(), dpi, tab, bounds.x, std::wstring(label).c_str());
+                                }
+                            }
                         });
+                        ++checks;
+                        if (plainLabels.size() < 6) {
+                            ++failures;
+                            std::fwprintf(stderr, L"Plain rail labels missing from paint audit: %ls, DPI %u, tab %d, got %zu\n",
+                                          id.c_str(), dpi, tab, plainLabels.size());
+                        }
+                        for (const auto& [plainLabel, pb] : plainLabels) {
+                            ++checks;
+                            if (std::abs(pb.x - ui.Sf(12.0f + 12.0f)) > 0.6f) {
+                                ++failures;
+                                std::fwprintf(stderr, L"Plain rail label not at the x+12 text edge: %ls, DPI %u, tab %d, x %.2f: %ls\n",
+                                              id.c_str(), dpi, tab, pb.x, plainLabel.c_str());
+                            }
+                        }
                         ++cases;
                     }
                 }
