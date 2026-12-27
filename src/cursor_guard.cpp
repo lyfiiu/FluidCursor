@@ -1282,6 +1282,9 @@ bool CursorGuard::IsFullscreenAppActive(HWND fg) const {
         if (!QueryProcessBaseName(fg, baseName)) return true;
         if (IsBrowserProcessName(baseName.c_str())) return false;
         if (IsShellHostProcessName(baseName)) return false;
+        // Bongo Cat's full-monitor desktop-pet window becomes foreground on click. Do not
+        // treat it as a full-screen game; real games (including other Unity titles) still pause.
+        if (IsDesktopPetProcessName(baseName)) return false;
         // Desktop organizer hosts (e.g. Coodesker) are desktop layers, never fullscreen games.
         if (_wcsicmp(baseName.c_str(), L"Coodesker.exe") == 0 ||
             _wcsicmp(baseName.c_str(), L"Coodesker64.exe") == 0) {

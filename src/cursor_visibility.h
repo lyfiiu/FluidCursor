@@ -47,28 +47,40 @@ constexpr bool IsShellUiWindowClass(std::wstring_view className) noexcept {
            className == L"XamlExplorerHostIslandWindow";
 }
 
+constexpr bool EqualsAsciiIgnoreCase(std::wstring_view a, std::wstring_view b) noexcept {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        wchar_t ca = (a[i] >= L'A' && a[i] <= L'Z') ? static_cast<wchar_t>(a[i] + 32) : a[i];
+        wchar_t cb = (b[i] >= L'A' && b[i] <= L'Z') ? static_cast<wchar_t>(b[i] + 32) : b[i];
+        if (ca != cb) return false;
+    }
+    return true;
+}
+
 // Windows Shell host processes whose captionless CoreWindow / XAML backdrops
 // (Start, Search, Quick Settings, Task View, Widgets, IME) are OS UI surfaces,
 // never full-screen games or media players.
 constexpr bool IsShellHostProcessName(std::wstring_view exeName) noexcept {
-    auto eq = [](std::wstring_view a, std::wstring_view b) constexpr noexcept {
-        if (a.size() != b.size()) return false;
-        for (size_t i = 0; i < a.size(); ++i) {
-            wchar_t ca = (a[i] >= L'A' && a[i] <= L'Z') ? static_cast<wchar_t>(a[i] + 32) : a[i];
-            wchar_t cb = (b[i] >= L'A' && b[i] <= L'Z') ? static_cast<wchar_t>(b[i] + 32) : b[i];
-            if (ca != cb) return false;
-        }
-        return true;
-    };
-    return eq(exeName, L"explorer.exe") ||
-           eq(exeName, L"SearchHost.exe") ||
-           eq(exeName, L"StartMenuExperienceHost.exe") ||
-           eq(exeName, L"ShellExperienceHost.exe") ||
-           eq(exeName, L"ShellHost.exe") ||
-           eq(exeName, L"TextInputHost.exe") ||
-           eq(exeName, L"Widgets.exe") ||
-           eq(exeName, L"WidgetBoard.exe") ||
-           eq(exeName, L"MicrosoftStartFeedProvider.exe");
+    return EqualsAsciiIgnoreCase(exeName, L"explorer.exe") ||
+           EqualsAsciiIgnoreCase(exeName, L"SearchHost.exe") ||
+           EqualsAsciiIgnoreCase(exeName, L"StartMenuExperienceHost.exe") ||
+           EqualsAsciiIgnoreCase(exeName, L"ShellExperienceHost.exe") ||
+           EqualsAsciiIgnoreCase(exeName, L"ShellHost.exe") ||
+           EqualsAsciiIgnoreCase(exeName, L"TextInputHost.exe") ||
+           EqualsAsciiIgnoreCase(exeName, L"Widgets.exe") ||
+           EqualsAsciiIgnoreCase(exeName, L"WidgetBoard.exe") ||
+           EqualsAsciiIgnoreCase(exeName, L"MicrosoftStartFeedProvider.exe");
+}
+
+// Bongo Cat (the Steam desktop pet) hosts its sprite in a captionless Unity
+// window sized to the whole monitor. Clicking the pet can make that window the
+// foreground window, but it is a desktop decoration, not a full-screen game.
+// The window drops WS_EX_LAYERED / WS_EX_TRANSPARENT while the pointer is over
+// the pet (it keeps WS_EX_TOPMOST), so an ex-style-only rule would miss the
+// exact state that triggers pauseInFullscreen. Match the known pet executable
+// by exact basename and leave every real full-screen game paused.
+constexpr bool IsDesktopPetProcessName(std::wstring_view exeName) noexcept {
+    return EqualsAsciiIgnoreCase(exeName, L"BongoCat.exe");
 }
 
 // An app-owned cursor (such as Chromium's pan cursor) is hidden with a
