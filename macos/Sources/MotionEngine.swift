@@ -57,7 +57,6 @@ final class MotionEngine {
     private var lastStepSec: Double = 0
     private var lastMoveSec: Double = -1
     private var smoothSpeed: Float = 0
-    private var smoothPhysLen: Float = 0   // Low-passed physical trail length (DIPs) for anti-stuttering
     private var morph: Float = 0
     private var trailVis: Float = 0
     private var renderAngle: Float = kRestAngleRad
@@ -141,7 +140,6 @@ final class MotionEngine {
         smoothSpeed = 0
         morph = 0
         trailVis = 0
-        smoothPhysLen = 0
         renderAngle = kRestAngleRad
         moveAngle = kRestAngleRad
         curveSpinSmooth = 0
@@ -438,21 +436,14 @@ final class MotionEngine {
         let targetMorph: Float
         var maxPhysTrailLen: Float = -1.0
         if cfg.physicsMotionBlur {
-            let shutterMult = clampf(cfg.trailDurationMs / 175.0, 0.35, 3.5)
-            let trailLenSec = clampf(cfg.trailDurationMs * 0.001, 0.060, 0.600)
             let startSpd = Swift.max(80.0, cfg.morphStartSpeed * 0.72)
             let fullSpd = Swift.max(startSpd + 320.0, cfg.morphFullSpeed * 0.85)
             targetMorph = MotionEngine.smoothStep(startSpd, fullSpd, smoothSpeed)
-            let physLen = Swift.max(smoothSpeed * trailLenSec, frameDisp * (2.6 * shutterMult))
-            // Low-pass the length cap: the raw frame displacement term spikes on
-            // irregular input cadence and makes the streak stutter frame to frame (#92).
-            if smoothPhysLen <= 0 {
-                smoothPhysLen = physLen
-            } else {
-                let lenAlpha = 1 - exp(-dt / 0.022)
-                smoothPhysLen += (physLen - smoothPhysLen) * lenAlpha
-            }
-            maxPhysTrailLen = smoothPhysLen
+            // No speed-derived length cap: it truncated the whole tail the moment
+            // the pointer stopped, and made the tail and its halo flicker during
+            // fast motion (#92). The streak is the same age-faded history as the
+            // classic trail; physics mode only keeps the snappier morph response.
+            maxPhysTrailLen = -1.0
         } else {
             targetMorph = MotionEngine.smoothStep(cfg.morphStartSpeed, cfg.morphFullSpeed, smoothSpeed)
         }

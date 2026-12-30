@@ -87,7 +87,6 @@ void MotionEngine::Reset(float x, float y, double nowSec, float dpiScale, Cursor
     lastStepIdle_ = false;
     smoothSpeedDip_ = 0.0f;
     smoothFrameDispDip_ = 0.0f;
-    smoothPhysLenDip_ = 0.0f;
     morph_ = 0.0f;
     trailVis_ = 0.0f;
     trailReleaseStartSec_ = -1.0;
@@ -177,7 +176,6 @@ void MotionEngine::BuildSmoothTrail(
     float dpiScale,
     const AppConfig& cfg,
     float trailVisibility,
-    float maxTrailLenPx,
     float frameDispPx,
     std::vector<TrailNode>& outTrail) const {
 
@@ -187,9 +185,10 @@ void MotionEngine::BuildSmoothTrail(
         return;
     }
 
-    // Physics mode uses the same history window as the classic trail: its visible length is
-    // normalized to trailDurationMs in StepInto (maxTrailLenPx), so the old short shutter
-    // window would starve the path before that length is reached.
+    // Both modes age the same history window and fade each node by its own age
+    // over trailDurationMs. Physics mode keeps its snappier morph response but
+    // no longer truncates the streak by speed (that made the tail collapse the
+    // moment the pointer stopped and flicker during fast movement, #92).
     double durationSec = static_cast<double>(cfg.trailDurationMs) * 0.001;
 
     float widthMult = 1.0f;
@@ -272,15 +271,13 @@ void MotionEngine::BuildSmoothTrail(
     }
 
     float splineLen = cumLen.back();
-    if (maxTrailLenPx > 0.0f && splineLen > maxTrailLenPx) {
-        splineLen = maxTrailLenPx;
-    }
     if (splineLen < 2.5f * dpiScale) return;
 
-    if (!cfg.physicsMotionBlur) {
-        // The synthetic head has no age of its own. Fade its ribbon with the
-        // newest distinct surviving point before that point expires, and
-        // taper very short paths before the existing minimum-length cutoff.
+    // The synthetic head has no age of its own. Fade its ribbon with the
+    // newest distinct surviving point before that point expires, and taper
+    // very short paths before the existing minimum-length cutoff. This applies
+    // to both modes now that the physics streak also ages out by time.
+    {
         const float remainingLife = SmoothStep(0.0f, 0.5f, pts[1].u);
         const float remainingLength = SmoothStep(2.5f, 7.5f, splineLen / dpiScale);
         trailVisibility *= remainingLife * remainingLength;
@@ -321,7 +318,13 @@ void MotionEngine::BuildSmoothTrail(
         float timeU = a.u + (b.u - a.u) * localT;
 
         float spatialU = 1.0f - frac;
-        float combinedU = cfg.physicsMotionBlur ? spatialU : std::min(timeU, spatialU);
+        // Physics mode used spatialU alone, which ties every node's opacity and
+        // radius to the *current* streak length. The length cap follows speed,
+        // so a deceleration rescaled all nodes and the tail vanished within a
+        // few frames, and speed wobble during fast motion made the whole tail
+        // and its halo flicker (#92). Use the same age-based envelope as the
+        // classic trail and the macOS buildTrail.
+        float combinedU = std::min(timeU, spatialU);
         float radius = headRadius * std::pow(combinedU, 1.18f);
         float alpha = trailVisibility * std::pow(combinedU, 1.22f);
 
@@ -616,34 +619,18 @@ void MotionEngine::StepInto(
     // 4. Velocity-driven OR Frame-Displacement Motion-Blur morph state
     float prevMorph = morph_;
     float targetMorph = 0.0f;
-    float maxPhysTrailLenPx = -1.0f; // < 0 means unbounded (classic duration mode)
-
     if (cfg.physicsMotionBlur) {
-        // Per-frame displacement sampling stays, so the streak does not collapse on
-        // sub-refresh polling ticks. The visible length now follows the configured trail
-        // duration instead of a short fixed shutter exposure: the old exposure produced
-        // only ~27% of the classic trail at the default 145 ms, which read as a stubby tail.
-        float shutterMult = std::clamp(cfg.trailDurationMs / 175.0f, 0.35f, 3.5f);
-        float trailLenSec = std::clamp(cfg.trailDurationMs * 0.001f, 0.060f, 0.600f);
-
+        // Snappier morph response is what makes this mode feel like a physical
+        // shutter: the cursor melts into the trail sooner and recovers faster.
+        // The streak geometry itself is the same duration-aged history as the
+        // classic trail: a speed-derived length cap truncated the whole tail
+        // the moment the pointer stopped (it collapsed within ~4 frames) and
+        // made the tail and halo flicker while the pointer kept moving (#92).
+        // The length cap is therefore left unbounded here and the fade is
+        // driven by each point's age over trailDurationMs (see BuildSmoothTrail).
         float startSpd = std::max(80.0f, cfg.morphStartSpeed * 0.72f);
         float fullSpd  = std::max(startSpd + 320.0f, cfg.morphFullSpeed * 0.85f);
         targetMorph = SmoothStep(startSpd, fullSpd, smoothSpeedDip_);
-
-        float physLenDip = std::max(
-            smoothSpeedDip_ * trailLenSec,
-            std::max(frameDispDip, smoothFrameDispDip_) * (2.6f * shutterMult));
-        // Low-pass the length cap. The per-frame displacement term is instantaneous
-        // and spikes on irregular raw-input cadence; using it raw makes the whole
-        // streak grow/shrink frame by frame (the stutter reported in #92). The
-        // smoothed value still follows speed and trailDurationMs as configured.
-        if (smoothPhysLenDip_ <= 0.0f) {
-            smoothPhysLenDip_ = physLenDip;
-        } else {
-            const float lenAlpha = 1.0f - std::exp(-dt / 0.022f);
-            smoothPhysLenDip_ += (physLenDip - smoothPhysLenDip_) * lenAlpha;
-        }
-        maxPhysTrailLenPx = smoothPhysLenDip_ * dpiScale;
     } else {
         targetMorph = SmoothStep(cfg.morphStartSpeed, cfg.morphFullSpeed, smoothSpeedDip_);
     }
@@ -847,7 +834,7 @@ void MotionEngine::StepInto(
 
     // 9. Build smooth ribbon trail (when trail is enabled)
     if (cfg.enableTrail) {
-        BuildSmoothTrail(nowSec, dt, dpiScale, cfg, trailVis_, maxPhysTrailLenPx, frameDispPx, snap.trail);
+        BuildSmoothTrail(nowSec, dt, dpiScale, cfg, trailVis_, frameDispPx, snap.trail);
         UpdateSparks(nowSec, dt, cfg, snap);
     }
     prevFrameX_ = headX_;

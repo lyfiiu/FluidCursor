@@ -8,6 +8,9 @@
 //     were born and expired within a few frames and the count flickered).
 //  2. The physics streak length changes per frame by no more than the classic
 //     streak, so the ribbon does not stutter.
+//  3. After a flick the pointer stops, the streak fades out over the configured
+//     trail duration instead of collapsing within a few frames (the old length
+//     cap was driven by the now-zero speed and truncated the whole tail).
 #include "../src/motion_engine.h"
 
 #include <algorithm>
@@ -128,12 +131,63 @@ bool TestPhysicsLengthNotStuttering() {
     return true;
 }
 
+bool TestPhysicsFlickThenStopFadesGradually() {
+    fc::AppConfig cfg{};
+    cfg.physicsMotionBlur = true;
+    cfg.trailDurationMs = 600.0f;
+    cfg.trailWidth = 32.0f;
+    cfg.trailOpacity = 0.56f;
+    cfg.morphStartSpeed = 200.0f;
+    cfg.morphFullSpeed = 1050.0f;
+    cfg.maxTrailNodes = 80;
+    cfg.sparkParticles = false;
+
+    const float dpi = 1.25f;
+    fc::MotionEngine eng;
+    double t = 0.0;
+    eng.Reset(0.0f, 0.0f, t, dpi);
+    for (int i = 0; i < 20; ++i) { t += 1.0 / 60.0; eng.Step(t, dpi, cfg, true); }
+
+    // Fast flick for 3 frames, then the pointer stops dead.
+    float x = 0.0f;
+    for (int f = 0; f < 3; ++f) {
+        t += 1.0 / 60.0;
+        x += 200.0f * dpi;
+        eng.PushSample(x, 0.0f, t);
+        eng.Step(t, dpi, cfg, true);
+    }
+    const int firstStopFrame = 0;
+    int fpsUntilGone = 0;
+    float extentAtStop = 0.0f;
+    for (int f = 0; f < 60; ++f) {
+        t += 1.0 / 60.0;
+        auto s = eng.Step(t, dpi, cfg, true);
+        if (s.trail.size() >= 2) {
+            const float e = std::hypot(s.trail.front().x - s.trail.back().x,
+                                       s.trail.front().y - s.trail.back().y);
+            if (f == firstStopFrame) extentAtStop = e;
+            ++fpsUntilGone;
+        }
+    }
+    // 0.6s @60Hz ≈ 36 frames. A physics mode that truncated on the now-zero
+    // speed collapsed in ~4-6 frames.
+    if (extentAtStop < 100.0f || fpsUntilGone < 18) {
+        std::printf("FAIL flick-then-stop: extentAtStop=%.1f framesUntilGone=%d (expected >=18 at 600ms)\n",
+                    extentAtStop, fpsUntilGone);
+        return false;
+    }
+    std::printf("PASS flick-then-stop fades over the trail duration (%d frames, extent %.0f)\n",
+                fpsUntilGone, extentAtStop);
+    return true;
+}
+
 } // namespace
 
 int main() {
     bool ok = true;
     ok &= TestPhysicsSparksStable();
     ok &= TestPhysicsLengthNotStuttering();
+    ok &= TestPhysicsFlickThenStopFadesGradually();
     if (!ok) std::printf("physics blur stability FAILED\n");
     return ok ? 0 : 1;
 }
