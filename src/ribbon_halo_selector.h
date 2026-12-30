@@ -49,21 +49,45 @@ struct RibbonHalo {
     float alpha = 0.0f;
     float arc = 0.0f;
     float phase = 0.0f;
+    // Largest glow coverage over every candidate. At a self-crossing the
+    // nearest surface can be a faded branch while another branch is bright, so
+    // coverage is a union (both branches glow) instead of only the nearest one.
+    float peakCoverage = 0.0f;
+    // Coverage-weighted colour attributes. The nearest surface can switch
+    // branches across a self-crossing (arc/phase jump -> a hard colour seam),
+    // so the colour is the coverage-weighted average of every candidate.
+    float wSum = 0.0f;
+    float wArc = 0.0f;
+    float wCos = 0.0f;
+    float wSin = 0.0f;
 
-    void Add(const RibbonCandidate& c) {
-        RibbonCandidate best{ d, alpha, arc, phase };
-        SelectRibbonHalo(c, best);
-        d = best.d;
-        alpha = best.alpha;
-        arc = best.arc;
-        phase = best.phase;
-    }
-    bool Hit() const { return d <= 0.0f; }
-    float Coverage(float glowRadius) const {
+    static float CandidateCoverage(float alpha, float d, float glowRadius) {
         if (d >= glowRadius) return 0.0f;
         const float half = std::max(glowRadius * 0.48f, 1.0f);
         const float gCov = std::exp(-std::max(d, 0.0f) / half) *
                            (1.0f - RibbonSmoothStep(0.0f, glowRadius, d));
         return alpha * gCov;
     }
+
+    void Add(const RibbonCandidate& c, float glowRadius) {
+        RibbonCandidate best{ d, alpha, arc, phase };
+        SelectRibbonHalo(c, best);
+        d = best.d;
+        alpha = best.alpha;
+        arc = best.arc;
+        phase = best.phase;
+        const float cov = CandidateCoverage(c.alpha, c.d, glowRadius);
+        peakCoverage = std::max(peakCoverage, cov);
+        wSum += cov;
+        wArc += cov * c.arc;
+        wCos += cov * std::cos(c.phase);
+        wSin += cov * std::sin(c.phase);
+    }
+    bool Hit() const { return d <= 0.0f; }
+    float Coverage(float glowRadius) const {
+        (void)glowRadius;
+        return peakCoverage;
+    }
+    float WeightedArc() const { return wSum > 1e-8f ? wArc / wSum : arc; }
+    float WeightedPhase() const { return wSum > 1e-8f ? std::atan2(wSin, wCos) : phase; }
 };

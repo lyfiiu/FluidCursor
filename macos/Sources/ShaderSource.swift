@@ -557,6 +557,11 @@ fragment float4 fs_main(float4 pos [[position]],
     float fluidPhase = 0.0f;
     float trailGlowDist = 1e6f;
     float trailGlowSurfaceAlpha = 0.0f;
+    float trailGlowPeak = 0.0f;
+    float trailGlowWSum = 0.0f;
+    float trailGlowWArc = 0.0f;
+    float trailGlowWCos = 0.0f;
+    float trailGlowWSin = 0.0f;
     float refA = (trailCount >= 1) ? max(u[80 + 3], 1e-4f) : 1.0f;
     float3 winCore = trailCore.rgb;
     float3 winEdge = trailEdge.rgb;
@@ -679,6 +684,22 @@ fragment float4 fs_main(float4 pos [[position]],
                     trailCoreAlpha = covA;
                     winCore = mix(mix(trailCoreEnd.rgb, trailCore.rgb, tt), trailHot.rgb, sat(heat * 0.5f));
                 }
+                // Glow coverage is the union over every candidate: at a
+                // self-crossing the nearest surface may be a faded branch
+                // while another branch is bright. The nearest surface still
+                // supplies arc/phase for the colour.
+                if (dSeg < glowRadius) {
+                    float gPeak = exp(-max(dSeg, 0.0f) / max(glowRadius * 0.48f, 1.0f)) *
+                                  (1.0f - smoothstep(0.0f, glowRadius, dSeg)) * aSeg;
+                    trailGlowPeak = max(trailGlowPeak, gPeak);
+                    // Colour is coverage-weighted over candidates: the nearest
+                    // surface alone switches branches across a self-crossing
+                    // and leaves a hard hue seam.
+                    trailGlowWSum += gPeak;
+                    trailGlowWArc += gPeak * sArc;
+                    trailGlowWCos += gPeak * cos(phase);
+                    trailGlowWSin += gPeak * sin(phase);
+                }
 
                 if (i < 5 && dSeg < dTrailNear) {
                     dTrailNear = dSeg;
@@ -690,6 +711,13 @@ fragment float4 fs_main(float4 pos [[position]],
             // Decide coverage after selection so tile ranges cannot change its peak.
             float gCov = exp(-max(trailGlowDist, 0.0f) / max(glowRadius * 0.48f, 1.0f)) * (1.0f - smoothstep(0.0f, glowRadius, trailGlowDist));
             trailGlowAlpha = gCov * trailGlowSurfaceAlpha;
+        }
+        if (trailStyle != 2) {
+            trailGlowAlpha = max(trailGlowAlpha, trailGlowPeak);
+            if (trailGlowWSum > 1e-8f) {
+                trailArcGrad = trailGlowWArc / trailGlowWSum;
+                fluidPhase = atan2(trailGlowWSin, trailGlowWCos);
+            }
         }
     }
 

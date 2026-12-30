@@ -1470,6 +1470,11 @@ float4 ShadeCursor(VSOut inp, int firstSegment, int endSegment)
     float trailArcGrad = 0.0;
     float trailGlowDist = 1e6;
     float trailGlowSurfaceAlpha = 0.0;
+    float trailGlowPeak = 0.0;
+    float trailGlowWSum = 0.0;
+    float trailGlowWArc = 0.0;
+    float trailGlowWCos = 0.0;
+    float trailGlowWSin = 0.0;
     float dTrailNear = 1e6;
     float trailNearAlpha = 0.0;
     float fluidPhase = 0.0;
@@ -1616,9 +1621,26 @@ float4 ShadeCursor(VSOut inp, int firstSegment, int endSegment)
                 // otherwise leave the phase of that rejected candidate behind.
                 SelectRibbonHalo(dSeg, aSeg, sArc, candPhase,
                                  trailGlowDist, trailGlowSurfaceAlpha, trailArcGrad, fluidPhase);
-                crossTrail = min(crossTrail, dRaw / max(rSeg, 0.5));
-                float cov = 1.0 - smoothstep(-aaTrail * 0.55, aaTrail * 0.95, dSeg);
-                trailCoreAlpha = max(trailCoreAlpha, cov * aSeg);
+    crossTrail = min(crossTrail, dRaw / max(rSeg, 0.5));
+    float cov = 1.0 - smoothstep(-aaTrail * 0.55, aaTrail * 0.95, dSeg);
+    trailCoreAlpha = max(trailCoreAlpha, cov * aSeg);
+                // Glow coverage is the union over every candidate: at a
+                // self-crossing the nearest surface may be a faded branch
+                // while another branch is bright. The nearest surface still
+                // supplies arc/phase for the colour below.
+                if (dSeg < glowRadius)
+                {
+                    float gPeak = exp(-max(dSeg, 0.0) / max(glowRadius * 0.48, 1)) *
+                                  (1.0 - smoothstep(0.0, glowRadius, dSeg)) * aSeg;
+                    trailGlowPeak = max(trailGlowPeak, gPeak);
+                    // Colour is coverage-weighted over candidates: the nearest
+                    // surface alone switches branches across a self-crossing
+                    // and leaves a hard hue seam.
+                    trailGlowWSum += gPeak;
+                    trailGlowWArc += gPeak * sArc;
+                    trailGlowWCos += gPeak * cos(candPhase);
+                    trailGlowWSin += gPeak * sin(candPhase);
+                }
 
                 if (i < 5 && dSeg < dTrailNear)
                 {
@@ -1633,6 +1655,15 @@ float4 ShadeCursor(VSOut inp, int firstSegment, int endSegment)
             float gCov = exp(-max(trailGlowDist, 0.0) / max(glowRadius * 0.48, 1)) *
                          (1.0 - smoothstep(0.0, glowRadius, trailGlowDist));
             trailGlowAlpha = gCov * trailGlowSurfaceAlpha;
+        }
+        if (trailStyle != 2)
+        {
+            trailGlowAlpha = max(trailGlowAlpha, trailGlowPeak);
+            if (trailGlowWSum > 1e-8)
+            {
+                trailArcGrad = trailGlowWArc / trailGlowWSum;
+                fluidPhase = atan2(trailGlowWSin, trailGlowWCos);
+            }
         }
     }
 

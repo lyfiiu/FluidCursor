@@ -44,22 +44,24 @@ struct Sample {
 
 struct Path {
     std::vector<float> ds;
+    std::vector<RibbonCandidate> cands;
     RibbonCandidate best{1e6f, 0.0f, 0.0f, 0.0f};
     float glow = kGlow;
     float peak = 0.0f;
     void Add(const RibbonCandidate& c) {
         ds.push_back(c.d);
+        cands.push_back(c);
         SelectRibbonHalo(c, best);
     }
     void Finish(float glow) {
         this->glow = glow;
-        RibbonCandidate visible = best;
-        if (visible.d >= glow) {
-            peak = 0.0f;
-        } else {
-            const float gCov = std::exp(-std::max(visible.d, 0.0f) / std::max(glow * 0.48f, 1.0f)) *
-                               (1.0f - Smooth(0.0f, glow, visible.d));
-            peak = visible.alpha * gCov;
+        // Glow coverage is the union (max) over all candidates so a
+        // self-crossing keeps the glow of both branches; the colour attributes
+        // (best.arc / best.phase) still come from the nearest surface.
+        peak = 0.0f;
+        for (const auto& c : cands) {
+            const float cov = Coverage(c);
+            if (cov > peak) peak = cov;
         }
     }
 };
@@ -224,6 +226,41 @@ int main() {
         std::abs(b.arc - 0.5f) > 1e-6f || std::abs(b.phase - 2.0f) > 1e-6f) {
         ++err;
         std::printf("FAIL coincident tie: %.8f %.8f %.8f / %.8f %.8f %.8f\n", a.alpha, a.arc, a.phase, b.alpha, b.arc, b.phase);
+    }
+    // Two crossing branches: a faded branch is nearest, but a slightly farther
+    // branch is much brighter. Coverage must be the union (not just nearest),
+    // and colour must blend by coverage so the hue does not jump at the seam.
+    {
+        const float glow = 26.0f;
+        const RibbonCandidate faded{0.0f, 0.2f, 0.05f, 0.0f};
+        const RibbonCandidate bright{6.0f, 1.0f, 0.9f, 1.2f};
+        const float covFaded = RibbonHalo::CandidateCoverage(faded.alpha, faded.d, glow);
+        const float covBright = RibbonHalo::CandidateCoverage(bright.alpha, bright.d, glow);
+        RibbonHalo h1;
+        h1.Add(faded, glow);
+        h1.Add(bright, glow);
+        RibbonHalo h2;
+        h2.Add(bright, glow);
+        h2.Add(faded, glow);
+        const float w = covFaded + covBright;
+        const float expectArc = (covFaded * faded.arc + covBright * bright.arc) / w;
+        const float expectPhase = std::atan2(
+            covFaded * std::sin(faded.phase) + covBright * std::sin(bright.phase),
+            covFaded * std::cos(faded.phase) + covBright * std::cos(bright.phase));
+        const float expectCoverage = std::max(covFaded, covBright);
+        if (covBright <= covFaded + 1e-4f ||
+            std::abs(h1.Coverage(glow) - expectCoverage) > 1e-6f ||
+            std::abs(h1.WeightedArc() - expectArc) > 1e-6f ||
+            std::abs(h1.WeightedPhase() - expectPhase) > 1e-6f ||
+            std::abs(h1.WeightedArc() - h2.WeightedArc()) > 1e-6f ||
+            std::abs(h1.WeightedPhase() - h2.WeightedPhase()) > 1e-6f) {
+            ++err;
+            std::printf("FAIL crossing halo: cov %.6f/%.6f arc %.6f (expect %.6f) phase %.6f (expect %.6f)\n",
+                        h1.Coverage(glow), expectCoverage, h1.WeightedArc(), expectArc,
+                        h1.WeightedPhase(), expectPhase);
+        } else {
+            std::printf("PASS crossing halo union coverage and coverage-weighted colour (order independent)\n");
+        }
     }
     if (err) return Fail("numerical checks");
     std::printf("PASS numeric checks\n");

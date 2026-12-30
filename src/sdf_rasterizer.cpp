@@ -1655,7 +1655,7 @@ void SdfRasterizer::RenderToBuffer(
                                 }
 
                                 const float dSeg = dRaw - rSeg;
-                                halo.Add({ dSeg, aSeg, sArc, phase });
+                                halo.Add({ dSeg, aSeg, sArc, phase }, glowRadius);
                                 crossTrail = std::min(crossTrail, dRaw / std::max(rSeg, 0.5f));
                                 const float cov = 1.0f - SmoothStep(-aaTrail * 0.55f, aaTrail * 0.95f, dSeg);
                                 trailCoreAlpha = std::max(trailCoreAlpha, cov * aSeg);
@@ -1682,8 +1682,8 @@ void SdfRasterizer::RenderToBuffer(
                         if (trailStyle != 2 && halo.d < glowRadius) {
                             // Visibility is global; tile iteration only selects the nearest surface.
                             trailGlowAlpha = halo.Coverage(glowRadius);
-                            trailArcGrad = halo.arc;
-                            fluidPhase = halo.phase;
+                            trailArcGrad = halo.WeightedArc();
+                            fluidPhase = halo.WeightedPhase();
                         }
                     }
 
@@ -2043,3 +2043,4 @@ void SdfRasterizer::RenderToBuffer(
 }
 
 } // namespace fc
+
