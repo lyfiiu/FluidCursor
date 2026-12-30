@@ -385,7 +385,11 @@ final class MotionEngine {
         let idleSec = Swift.max(0.0, now - lastMoveSec)
         var windowSpan: Float = 0.024
         if speedWindow.count >= 2 {
-            windowSpan = clampf(Float(now - speedWindow[0].t), 0.016, Float(speedWindowSec))
+            // Match the numerator span (front..back). Using now would include the
+            // age of the newest raw sample, under-reporting speed and oscillating
+            // with the report/refresh phase.
+            windowSpan = clampf(Float(speedWindow[speedWindow.count - 1].t - speedWindow[0].t),
+                                0.008, Float(speedWindowSec))
         }
 
         var instSpeed = arcLen / Swift.max(windowSpan, 0.0001)

@@ -574,7 +574,11 @@ void MotionEngine::StepInto(
     double idleSec = std::max(0.0, nowSec - lastMoveSec_);
     float windowSpan = 0.024f;
     if (speedWindow_.size() >= 2) {
-        windowSpan = static_cast<float>(std::clamp(nowSec - speedWindow_.front().t, 0.016, speedWindowSec));
+        // The numerator only covers front..back. Timing it with nowSec would
+        // charge the age of the newest raw sample as travel time, under-reporting
+        // speed by up to ~29% and making it oscillate with input/report phase.
+        windowSpan = static_cast<float>(std::clamp(
+            speedWindow_.back().t - speedWindow_.front().t, 0.008, speedWindowSec));
     }
 
     float instSpeedDip = (arcLenPx / std::max(dpiScale, 0.5f)) / windowSpan;

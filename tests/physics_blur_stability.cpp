@@ -181,6 +181,60 @@ bool TestPhysicsFlickThenStopFadesGradually() {
     return true;
 }
 
+bool TestPhysicsLowSpeedVisibilityStable() {
+    fc::AppConfig cfg{};
+    cfg.physicsMotionBlur = true;
+    cfg.trailDurationMs = 145.0f;
+    cfg.trailWidth = 16.0f;
+    cfg.trailOpacity = 0.46f;
+    cfg.morphStartSpeed = 260.0f;
+    cfg.morphFullSpeed = 1050.0f;
+    cfg.maxTrailNodes = 48;
+    cfg.sparkParticles = false;
+    cfg.trailStyle = fc::TrailStyle::Fluid;
+
+    const float dpi = 1.25f;
+    const float speedDip = 320.0f; // In the physics-only visible band (272..460 DIP/s)
+    fc::MotionEngine eng;
+    double t = 0.0;
+    eng.Reset(0.0f, 0.0f, t, dpi);
+    double lastSample = 0.0;
+    std::vector<float> frontAlpha;
+    for (int f = 0; f < 150; ++f) {
+        t += 1.0 / 60.0;
+        while (lastSample + 1.0 / 125.0 <= t + 1e-9) {
+            lastSample += 1.0 / 125.0;
+            eng.PushSample(static_cast<float>(speedDip * dpi * lastSample), 0.0f, lastSample);
+        }
+        auto snap = eng.Step(t, dpi, cfg, true);
+        frontAlpha.push_back(snap.trail.empty() ? 0.0f : snap.trail.front().alpha);
+    }
+    int visible = 0;
+    float sum = 0.0f, maxRel = 0.0f;
+    for (size_t i = 60; i < frontAlpha.size(); ++i) {
+        const float a = frontAlpha[i], b = frontAlpha[i - 1];
+        if (a > 0.003f && b > 0.003f) {
+            const float rel = std::abs(a - b) / std::max(a, b);
+            sum += rel;
+            maxRel = std::max(maxRel, rel);
+            ++visible;
+        }
+    }
+    if (visible < 40) {
+        std::printf("FAIL physics low-speed visibility: only %d visible frames\n", visible);
+        return false;
+    }
+    const float meanRel = sum / static_cast<float>(visible);
+    if (meanRel > 0.08f || maxRel > 0.4f) {
+        std::printf("FAIL physics low-speed visibility flicker: meanRel=%.3f maxRel=%.3f over %d frames\n",
+                    meanRel, maxRel, visible);
+        return false;
+    }
+    std::printf("PASS physics low-speed visibility stable (meanRel=%.3f maxRel=%.3f over %d frames)\n",
+                meanRel, maxRel, visible);
+    return true;
+}
+
 } // namespace
 
 int main() {
@@ -188,6 +242,7 @@ int main() {
     ok &= TestPhysicsSparksStable();
     ok &= TestPhysicsLengthNotStuttering();
     ok &= TestPhysicsFlickThenStopFadesGradually();
+    ok &= TestPhysicsLowSpeedVisibilityStable();
     if (!ok) std::printf("physics blur stability FAILED\n");
     return ok ? 0 : 1;
 }
