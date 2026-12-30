@@ -171,6 +171,7 @@ private:
 
     float smoothSpeedDip_ = 0.0f;
     float smoothFrameDispDip_ = 0.0f;
+    float smoothPhysLenDip_ = 0.0f; // Low-passed physical trail length (DIPs) for anti-stuttering
     float morph_ = 0.0f;
     float trailVis_ = 0.0f;
     double trailReleaseStartSec_ = -1.0;

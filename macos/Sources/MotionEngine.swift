@@ -57,6 +57,7 @@ final class MotionEngine {
     private var lastStepSec: Double = 0
     private var lastMoveSec: Double = -1
     private var smoothSpeed: Float = 0
+    private var smoothPhysLen: Float = 0   // Low-passed physical trail length (DIPs) for anti-stuttering
     private var morph: Float = 0
     private var trailVis: Float = 0
     private var renderAngle: Float = kRestAngleRad
@@ -140,6 +141,7 @@ final class MotionEngine {
         smoothSpeed = 0
         morph = 0
         trailVis = 0
+        smoothPhysLen = 0
         renderAngle = kRestAngleRad
         moveAngle = kRestAngleRad
         curveSpinSmooth = 0
@@ -441,7 +443,16 @@ final class MotionEngine {
             let startSpd = Swift.max(80.0, cfg.morphStartSpeed * 0.72)
             let fullSpd = Swift.max(startSpd + 320.0, cfg.morphFullSpeed * 0.85)
             targetMorph = MotionEngine.smoothStep(startSpd, fullSpd, smoothSpeed)
-            maxPhysTrailLen = Swift.max(smoothSpeed * trailLenSec, frameDisp * (2.6 * shutterMult))
+            let physLen = Swift.max(smoothSpeed * trailLenSec, frameDisp * (2.6 * shutterMult))
+            // Low-pass the length cap: the raw frame displacement term spikes on
+            // irregular input cadence and makes the streak stutter frame to frame (#92).
+            if smoothPhysLen <= 0 {
+                smoothPhysLen = physLen
+            } else {
+                let lenAlpha = 1 - exp(-dt / 0.022)
+                smoothPhysLen += (physLen - smoothPhysLen) * lenAlpha
+            }
+            maxPhysTrailLen = smoothPhysLen
         } else {
             targetMorph = MotionEngine.smoothStep(cfg.morphStartSpeed, cfg.morphFullSpeed, smoothSpeed)
         }

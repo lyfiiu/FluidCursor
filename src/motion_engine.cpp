@@ -87,6 +87,7 @@ void MotionEngine::Reset(float x, float y, double nowSec, float dpiScale, Cursor
     lastStepIdle_ = false;
     smoothSpeedDip_ = 0.0f;
     smoothFrameDispDip_ = 0.0f;
+    smoothPhysLenDip_ = 0.0f;
     morph_ = 0.0f;
     trailVis_ = 0.0f;
     trailReleaseStartSec_ = -1.0;
@@ -349,9 +350,11 @@ void MotionEngine::UpdateSparks(double nowSec, float dt, const AppConfig& cfg, M
     if (heat > 0.0f && dist > 0.5f && snap.trail.size() >= 2) {
         auto random01 = [this]() { return std::generate_canonical<float, 24>(sparkRng_); };
         const float band = std::clamp(cfg.trailWidth * 1.05f, 4.5f, 14.0f) * snap.dpiScale;
-        const float duration = cfg.physicsMotionBlur
-            ? std::clamp(0.048f * std::clamp(cfg.trailDurationMs / 175.0f, 0.35f, 3.5f), 0.024f, 0.16f)
-            : cfg.trailDurationMs * 0.001f;
+        // Sparks fade on the same trail lifetime in both modes. The old physics
+        // branch used a short shutter exposure (max 0.16s) while emission kept
+        // the same rate, so glints were born and expired within a couple of
+        // frames and the population flickered between ~21 and ~30 (#92).
+        const float duration = std::clamp(cfg.trailDurationMs * 0.001f, 0.060f, 0.600f);
         const float budget = heat * 208.0f * dt;
         emissionCarry_ += budget;
         while (emissionCarry_ >= nextEmission_) {
@@ -630,7 +633,17 @@ void MotionEngine::StepInto(
         float physLenDip = std::max(
             smoothSpeedDip_ * trailLenSec,
             std::max(frameDispDip, smoothFrameDispDip_) * (2.6f * shutterMult));
-        maxPhysTrailLenPx = physLenDip * dpiScale;
+        // Low-pass the length cap. The per-frame displacement term is instantaneous
+        // and spikes on irregular raw-input cadence; using it raw makes the whole
+        // streak grow/shrink frame by frame (the stutter reported in #92). The
+        // smoothed value still follows speed and trailDurationMs as configured.
+        if (smoothPhysLenDip_ <= 0.0f) {
+            smoothPhysLenDip_ = physLenDip;
+        } else {
+            const float lenAlpha = 1.0f - std::exp(-dt / 0.022f);
+            smoothPhysLenDip_ += (physLenDip - smoothPhysLenDip_) * lenAlpha;
+        }
+        maxPhysTrailLenPx = smoothPhysLenDip_ * dpiScale;
     } else {
         targetMorph = SmoothStep(cfg.morphStartSpeed, cfg.morphFullSpeed, smoothSpeedDip_);
     }
