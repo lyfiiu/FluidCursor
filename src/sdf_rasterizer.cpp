@@ -1655,7 +1655,8 @@ void SdfRasterizer::RenderToBuffer(
                                 }
 
                                 const float dSeg = dRaw - rSeg;
-                                halo.Add({ dSeg, aSeg, sArc, phase }, glowRadius);
+                                halo.Add({ dSeg, aSeg, sArc, phase }, glowRadius,
+                                         hasGlowGrad, trailStyle == 4);
                                 crossTrail = std::min(crossTrail, dRaw / std::max(rSeg, 0.5f));
                                 const float cov = 1.0f - SmoothStep(-aaTrail * 0.55f, aaTrail * 0.95f, dSeg);
                                 trailCoreAlpha = std::max(trailCoreAlpha, cov * aSeg);
@@ -2043,4 +2044,3 @@ void SdfRasterizer::RenderToBuffer(
 }
 
 } // namespace fc
-

@@ -69,7 +69,7 @@ struct RibbonHalo {
         return alpha * gCov;
     }
 
-    void Add(const RibbonCandidate& c, float glowRadius) {
+    void Add(const RibbonCandidate& c, float glowRadius, bool wantArc = true, bool wantPhase = true) {
         RibbonCandidate best{ d, alpha, arc, phase };
         SelectRibbonHalo(c, best);
         d = best.d;
@@ -79,9 +79,11 @@ struct RibbonHalo {
         const float cov = CandidateCoverage(c.alpha, c.d, glowRadius);
         peakCoverage = std::max(peakCoverage, cov);
         wSum += cov;
-        wArc += cov * c.arc;
-        wCos += cov * std::cos(c.phase);
-        wSin += cov * std::sin(c.phase);
+        if (wantArc) wArc += cov * c.arc;
+        if (wantPhase) {
+            wCos += cov * std::cos(c.phase);
+            wSin += cov * std::sin(c.phase);
+        }
     }
     bool Hit() const { return d <= 0.0f; }
     float Coverage(float glowRadius) const {
@@ -89,5 +91,12 @@ struct RibbonHalo {
         return peakCoverage;
     }
     float WeightedArc() const { return wSum > 1e-8f ? wArc / wSum : arc; }
-    float WeightedPhase() const { return wSum > 1e-8f ? std::atan2(wSin, wCos) : phase; }
+    float WeightedPhase() const {
+        // A perfectly cancelling pair (equal coverage, opposite phases) has a
+        // zero resultant; atan2(0,0) would pick an arbitrary direction. Fall
+        // back to the nearest surface's phase when the blend is degenerate.
+        const float len = std::sqrt(wCos * wCos + wSin * wSin);
+        if (wSum > 1e-8f && len > 1e-3f * wSum) return std::atan2(wSin, wCos);
+        return phase;
+    }
 };

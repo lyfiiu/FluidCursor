@@ -562,6 +562,8 @@ fragment float4 fs_main(float4 pos [[position]],
     float trailGlowWArc = 0.0f;
     float trailGlowWCos = 0.0f;
     float trailGlowWSin = 0.0f;
+    float3 trailGlowWEdge = float3(0.0f);
+    float3 trailGlowWCore = float3(0.0f);
     float refA = (trailCount >= 1) ? max(u[80 + 3], 1e-4f) : 1.0f;
     float3 winCore = trailCore.rgb;
     float3 winEdge = trailEdge.rgb;
@@ -696,9 +698,18 @@ fragment float4 fs_main(float4 pos [[position]],
                     // surface alone switches branches across a self-crossing
                     // and leaves a hard hue seam.
                     trailGlowWSum += gPeak;
-                    trailGlowWArc += gPeak * sArc;
-                    trailGlowWCos += gPeak * cos(phase);
-                    trailGlowWSin += gPeak * sin(phase);
+                    if (hasGlowGrad) trailGlowWArc += gPeak * sArc;
+                    if (trailStyle == 4) {
+                        trailGlowWCos += gPeak * cos(phase);
+                        trailGlowWSin += gPeak * sin(phase);
+                    }
+                    // winEdge/winCore previously came from the nearest branch's
+                    // per-node colour; weight them by coverage too so macOS
+                    // matches the Windows coverage-weighted hue at a crossing.
+                    float3 candEdge = mix(mix(trailEdgeEnd.rgb, trailEdge.rgb, tt), trailHot.rgb, sat(heat * 0.45f));
+                    float3 candCore = mix(mix(trailCoreEnd.rgb, trailCore.rgb, tt), trailHot.rgb, sat(heat * 0.5f));
+                    trailGlowWEdge += gPeak * candEdge;
+                    trailGlowWCore += gPeak * candCore;
                 }
 
                 if (i < 5 && dSeg < dTrailNear) {
@@ -715,8 +726,16 @@ fragment float4 fs_main(float4 pos [[position]],
         if (trailStyle != 2) {
             trailGlowAlpha = max(trailGlowAlpha, trailGlowPeak);
             if (trailGlowWSum > 1e-8f) {
-                trailArcGrad = trailGlowWArc / trailGlowWSum;
-                fluidPhase = atan2(trailGlowWSin, trailGlowWCos);
+                winEdge = trailGlowWEdge / trailGlowWSum;
+                winCore = trailGlowWCore / trailGlowWSum;
+                if (hasGlowGrad)
+                    trailArcGrad = trailGlowWArc / trailGlowWSum;
+                // Keep the nearest phase when equal-coverage opposite phases
+                // cancel to a zero resultant.
+                if (trailStyle == 4 &&
+                    sqrt(trailGlowWCos * trailGlowWCos + trailGlowWSin * trailGlowWSin) >
+                        1e-3f * trailGlowWSum)
+                    fluidPhase = atan2(trailGlowWSin, trailGlowWCos);
             }
         }
     }

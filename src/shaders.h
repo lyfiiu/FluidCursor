@@ -1621,9 +1621,9 @@ float4 ShadeCursor(VSOut inp, int firstSegment, int endSegment)
                 // otherwise leave the phase of that rejected candidate behind.
                 SelectRibbonHalo(dSeg, aSeg, sArc, candPhase,
                                  trailGlowDist, trailGlowSurfaceAlpha, trailArcGrad, fluidPhase);
-    crossTrail = min(crossTrail, dRaw / max(rSeg, 0.5));
-    float cov = 1.0 - smoothstep(-aaTrail * 0.55, aaTrail * 0.95, dSeg);
-    trailCoreAlpha = max(trailCoreAlpha, cov * aSeg);
+                crossTrail = min(crossTrail, dRaw / max(rSeg, 0.5));
+                float cov = 1.0 - smoothstep(-aaTrail * 0.55, aaTrail * 0.95, dSeg);
+                trailCoreAlpha = max(trailCoreAlpha, cov * aSeg);
                 // Glow coverage is the union over every candidate: at a
                 // self-crossing the nearest surface may be a faded branch
                 // while another branch is bright. The nearest surface still
@@ -1637,9 +1637,13 @@ float4 ShadeCursor(VSOut inp, int firstSegment, int endSegment)
                     // surface alone switches branches across a self-crossing
                     // and leaves a hard hue seam.
                     trailGlowWSum += gPeak;
-                    trailGlowWArc += gPeak * sArc;
-                    trailGlowWCos += gPeak * cos(candPhase);
-                    trailGlowWSin += gPeak * sin(candPhase);
+                    if (hasGlowGrad)
+                        trailGlowWArc += gPeak * sArc;
+                    if (trailStyle == 4)
+                    {
+                        trailGlowWCos += gPeak * cos(candPhase);
+                        trailGlowWSin += gPeak * sin(candPhase);
+                    }
                 }
 
                 if (i < 5 && dSeg < dTrailNear)
@@ -1661,8 +1665,15 @@ float4 ShadeCursor(VSOut inp, int firstSegment, int endSegment)
             trailGlowAlpha = max(trailGlowAlpha, trailGlowPeak);
             if (trailGlowWSum > 1e-8)
             {
-                trailArcGrad = trailGlowWArc / trailGlowWSum;
-                fluidPhase = atan2(trailGlowWSin, trailGlowWCos);
+                if (hasGlowGrad)
+                    trailArcGrad = trailGlowWArc / trailGlowWSum;
+                // Accessing a zero-length resultant (equal coverage, opposite
+                // phases) would give an arbitrary atan2 direction; keep the
+                // nearest surface's phase in that degenerate case.
+                if (trailStyle == 4 &&
+                    sqrt(trailGlowWCos * trailGlowWCos + trailGlowWSin * trailGlowWSin) >
+                        1e-3 * trailGlowWSum)
+                    fluidPhase = atan2(trailGlowWSin, trailGlowWCos);
             }
         }
     }
