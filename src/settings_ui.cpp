@@ -2859,8 +2859,7 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
                 const auto dim = item.kind == HitKind::TrailTile ? pal.previewBg : pal.cardBg;
                 Gdiplus::SolidBrush veil(Gdiplus::Color(110, dim.GetR(), dim.GetG(), dim.GetB()));
                 FillRoundRect(g, veil, x, y, w, h, Sf(7));
-            } else if (isFocused && item.kind != HitKind::Slider && GetFocus() == hwnd_ &&
-                       (GetKeyState(VK_LBUTTON) & 0x8000) == 0) {
+            } else if (isFocused && item.kind != HitKind::Slider && GetFocus() == hwnd_) {
                 Gdiplus::Pen ring(pal.accentBorder, Sf(1.3f));
                 DrawRoundRect(g, ring, x + .5f, y + .5f, w - 1, h - 1, Sf(8));
             }
@@ -4306,6 +4305,11 @@ LRESULT SettingsUI::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
     case WM_LBUTTONDOWN: {
         CommitSliderInlineEdit(true);
+        // Clicking a control gives the window keyboard focus right away so the
+        // focus ring can be painted during this click, not only after the
+        // mouse later moves and triggers a repaint.
+        SetFocus(hwnd_);
+        RequestRepaint();
         int x = static_cast<short>(LOWORD(lParam));
         int y = static_cast<short>(HIWORD(lParam));
         UpdateHover(x, y);
@@ -4341,9 +4345,19 @@ LRESULT SettingsUI::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 pressedIndex_ = hoverIndex_;
                 HandleClick(item);
             }
-        } else if (capturingHotkeyId_ >= 0) {
-            capturingHotkeyId_ = -1;
-            RequestRepaint();
+        } else {
+            if (capturingHotkeyId_ >= 0) {
+                capturingHotkeyId_ = -1;
+                RequestRepaint();
+            }
+            // Clicking blank space drops the focus ring; previously the stale
+            // focusKind_/focusId_ stayed set and the ring could never be
+            // dismissed with the mouse.
+            if (focusKind_ != HitKind::None || focusId_ != -1) {
+                focusKind_ = HitKind::None;
+                focusId_ = -1;
+                RequestRepaint();
+            }
         }
         return 0;
     }
@@ -4369,6 +4383,10 @@ LRESULT SettingsUI::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             FinishSliderDrag(false);
         }
         pressedIndex_ = -1;
+        // Some click targets (e.g. the already-active nav tab) do not repaint
+        // on their own; repaint here so the focus ring appears on release
+        // instead of waiting for the next mouse move.
+        RequestRepaint();
         return 0;
     }
 
