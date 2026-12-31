@@ -188,6 +188,7 @@ bool TestAll18CursorShapesEnumAndDefaults() {
     static_assert(static_cast<int>(fc::CursorShape::Alias) == 36);
     static_assert(static_cast<int>(fc::CursorShape::RightArrow) == 37);
     static_assert(static_cast<int>(fc::CursorShape::Count) == 38);
+    static_assert(static_cast<int>(fc::CursorStyle::CapsA) == 8);
 
     fc::AppConfig cfg{};
     fc::MotionEngine engine;
@@ -201,7 +202,7 @@ bool TestAll18CursorShapesEnumAndDefaults() {
             return false;
         }
     }
-    std::printf("PASS all 38 CursorShape enum states\n");
+    std::printf("PASS all 39 CursorShape enum states\n");
     return true;
 }
 

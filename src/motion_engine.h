@@ -213,7 +213,9 @@ private:
     float shakeRunDipX_ = 0.0f;
     float shakeRunDipY_ = 0.0f;
     double shakeBoostUntilSec_ = -10.0;
+    double lastShakePulseSec_ = -10.0;
     float shakeScale_ = 1.0f;
+    float shakeScaleVel_ = 0.0f;
 
     // Cross-shape smooth morph state
     CursorShape prevShape_ = CursorShape::Arrow;

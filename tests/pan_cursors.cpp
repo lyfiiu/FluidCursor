@@ -26,7 +26,12 @@ bool VerifyDll(const wchar_t* path, const ExpectEntry* entries, size_t count, co
              entries[i].expected == CursorShape::RowResize ||
              entries[i].expected == CursorShape::VertText))) {
             sizes = {32,36,40,44,48,56,60,64,72,80,88,96,104,112,120,128,144,160,192,224,256};
-            if (!entries[i].extra) sizes.insert(sizes.begin(), {24,28});
+            if (!entries[i].extra) {
+                sizes.insert(sizes.begin(), {24,28});
+            } else if (entries[i].expected == CursorShape::Copy ||
+                       entries[i].expected == CursorShape::Alias) {
+                sizes.insert(sizes.begin(), {16,20,24,28});
+            }
         }
         for (int sz : sizes) {
             auto cur = static_cast<HCURSOR>(LoadImageW(mod, MAKEINTRESOURCEW(entries[i].id), IMAGE_CURSOR, sz, sz, 0));

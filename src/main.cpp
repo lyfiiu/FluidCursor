@@ -67,6 +67,7 @@ struct HardwareCursorVisualKey {
     int glowStrengthPct = 18;
     int glowWidthPct = 100;
     int scalePct = 100;
+    bool capsLockA = false;
     std::string customColorHex;
     std::string customAccentHex;
     std::string customGlowColor2Hex;
@@ -81,6 +82,7 @@ struct HardwareCursorVisualKey {
                glowStrengthPct == o.glowStrengthPct &&
                glowWidthPct == o.glowWidthPct &&
                scalePct == o.scalePct &&
+               capsLockA == o.capsLockA &&
                customColorHex == o.customColorHex &&
                customAccentHex == o.customAccentHex &&
                customGlowColor2Hex == o.customGlowColor2Hex &&
@@ -89,7 +91,7 @@ struct HardwareCursorVisualKey {
     bool operator!=(const HardwareCursorVisualKey& o) const { return !(*this == o); }
 };
 
-HardwareCursorVisualKey MakeHardwareCursorKey(const AppConfig& cfg, float effectiveScale) {
+HardwareCursorVisualKey MakeHardwareCursorKey(const AppConfig& cfg, float effectiveScale, bool capsLockA = false) {
     HardwareCursorVisualKey k{};
     k.preset = cfg.preset;
     k.basePreset = cfg.basePreset;
@@ -100,6 +102,7 @@ HardwareCursorVisualKey MakeHardwareCursorKey(const AppConfig& cfg, float effect
     k.glowStrengthPct = static_cast<int>(std::lround(cfg.glowStrength * 100.0f));
     k.glowWidthPct = static_cast<int>(std::lround(cfg.glowWidth * 100.0f));
     k.scalePct = static_cast<int>(std::lround(effectiveScale * 100.0f));
+    k.capsLockA = capsLockA;
     k.customColorHex = cfg.customColorHex;
     k.customAccentHex = cfg.customAccentHex;
     k.customGlowColor2Hex = cfg.customGlowColor2Hex;
@@ -1271,18 +1274,18 @@ private:
         {
             std::lock_guard<std::mutex> lk(inputMutex_);
             if (m.lLastX != 0 || m.lLastY != 0 || (m.usFlags & MOUSE_MOVE_ABSOLUTE) != 0) {
-                pendingSamples_.push_back({ static_cast<float>(pt.x), static_cast<float>(pt.y), now });
+                pendingSamples_.push_back({ static_cast<float>(pt.x) + 0.5f, static_cast<float>(pt.y) + 0.5f, now });
                 if (pendingSamples_.size() > 256) {
                     pendingSamples_.erase(pendingSamples_.begin(), pendingSamples_.begin() + 128);
                 }
                 wake = true;
             }
             if (m.usButtonFlags & (RI_MOUSE_LEFT_BUTTON_DOWN | RI_MOUSE_RIGHT_BUTTON_DOWN)) {
-                pendingClicks_.push_back({ true, static_cast<float>(pt.x), static_cast<float>(pt.y), now });
+                pendingClicks_.push_back({ true, static_cast<float>(pt.x) + 0.5f, static_cast<float>(pt.y) + 0.5f, now });
                 wake = true;
             }
             if (m.usButtonFlags & (RI_MOUSE_LEFT_BUTTON_UP | RI_MOUSE_RIGHT_BUTTON_UP)) {
-                pendingClicks_.push_back({ false, static_cast<float>(pt.x), static_cast<float>(pt.y), now });
+                pendingClicks_.push_back({ false, static_cast<float>(pt.x) + 0.5f, static_cast<float>(pt.y) + 0.5f, now });
                 wake = true;
             }
         }
@@ -1851,6 +1854,23 @@ private:
             PostQuitMessage(0);
             break;
         default:
+            if (cmd >= CMD_USER_PRESET_BASE && cmd <= CMD_USER_PRESET_MAX) {
+                const size_t idx = static_cast<size_t>(cmd - CMD_USER_PRESET_BASE);
+                bool applied = false;
+                {
+                    std::lock_guard<std::mutex> lk(configMutex_);
+                    applied = configMgr_->Mutable().ApplyUserPreset(idx);
+                    if (applied) {
+                        configMgr_->Save();
+                        cfgForTray = configMgr_->Get();
+                    }
+                }
+                if (applied) {
+                    needTraySync = true;
+                    configDirty_.store(true, std::memory_order_release);
+                    SetEvent(wakeEvent_);
+                }
+            }
             break;
         }
 
@@ -2152,8 +2172,8 @@ private:
             initPt = { 0, 0 };
         }
         motion.Reset(
-            static_cast<float>(initPt.x),
-            static_cast<float>(initPt.y),
+            static_cast<float>(initPt.x) + 0.5f,
+            static_cast<float>(initPt.y) + 0.5f,
             NowSec(),
             renderer.GetDpiScaleAt(initPt));
 
@@ -2175,6 +2195,7 @@ private:
         ULONGLONG hwRebuildReadyMs = 0;
         ULONGLONG hwFallbackRetryAtMs = 0;
         bool prevPreferHardware = false;
+        bool prevCapsKeyOn = false;
 
         std::vector<PendingSample> localSamples;
         std::vector<PendingClick> localClicks;
@@ -2271,9 +2292,21 @@ private:
             // UIAccess and GW_HWNDPREV topmost lifting render cleanly above #32768 popup menus.
             const bool effectiveEnabled = userEnabled_.load(std::memory_order_acquire);
 
+            const bool capsCursorMode = activeCfg.capsLockIndicator &&
+                                        (activeCfg.capsLockIndicatorPos == CapsLockPos::Cursor);
+            const bool capsKeyOn = capsCursorMode && ((GetKeyState(VK_CAPITAL) & 1) != 0);
+            if (capsKeyOn != prevCapsKeyOn) {
+                prevCapsKeyOn = capsKeyOn;
+                needFinalStaticFrame = true;
+            }
+            AppConfig renderCfg = activeCfg;
+            if (capsKeyOn) {
+                renderCfg.cursorStyle = CursorStyle::CapsA;
+            }
+
             const bool inRemoteSession = cursorGuard.IsRemoteSessionActive(tickMs);
             const bool wantAutoRemote = activeCfg.autoHardwareCursorInRemote && inRemoteSession;
-            const bool wantHideCursors = activeCfg.hideSystemArrow && (activeCfg.cursorStyle != CursorStyle::Native);
+            const bool wantHideCursors = activeCfg.hideSystemArrow && (renderCfg.cursorStyle != CursorStyle::Native);
             // Note: on remote virtual displays (Apollo SudoVDA / GameViewer / MttVDD), keep DWM-composited
             // software overlay visible (suspend WDA_EXCLUDEFROMCAPTURE) rather than relying solely on DXGI
             // hardware cursor capture, which can drop hardware pointers on Windows 11 26300 + SudoVDA DDA.
@@ -2283,8 +2316,8 @@ private:
                 (activeCfg.hardwareCursorMode || wantAutoRemote) &&
                 !activeCfg.realInvertCursor &&
                 !activeCfg.rainbowCursor &&
-                (activeCfg.cursorStyle != CursorStyle::Native) &&
-                (activeCfg.cursorStyle != CursorStyle::CustomSkin);
+                (renderCfg.cursorStyle != CursorStyle::Native) &&
+                (renderCfg.cursorStyle != CursorStyle::CustomSkin);
             // Always honor the user's explicit excludeFromCapture setting ("Hide cursor in screenshots").
             // excludeFromCapture defaults to false so remote virtual displays (Apollo SudoVDA / Parsec /
             // GameViewer) remain visible out of the box, without silently overriding explicit user opt-in
@@ -2301,9 +2334,9 @@ private:
                 const float effectiveScale = inRemoteSession
                     ? activeCfg.remoteCursorScale
                     : renderer.GetDpiScaleAt(curPt);
-                const HardwareCursorVisualKey desiredKey = MakeHardwareCursorKey(activeCfg, effectiveScale);
+                const HardwareCursorVisualKey desiredKey = MakeHardwareCursorKey(activeCfg, effectiveScale, capsKeyOn);
                 const bool needInitial = !hasBuiltHwKey || !cursorGuard.HasCustomHardwareCursors();
-                const bool immediateTrigger = needInitial || !prevPreferHardware;
+                const bool immediateTrigger = needInitial || !prevPreferHardware || (builtHwKey.capsLockA != capsKeyOn);
 
                 if (needInitial || desiredKey != builtHwKey) {
                     if (immediateTrigger) {
@@ -2324,7 +2357,7 @@ private:
                 if (hwRebuildPending && tickMs >= hwRebuildReadyMs) {
                     std::array<HCURSOR, CursorGuard::kSlotCount> newCursors{};
                     std::array<POINT, CursorGuard::kSlotCount> newHotspots{};
-                    if (renderer.BuildCustomHardwareCursors(activeCfg, effectiveScale, newCursors, newHotspots)) {
+                    if (renderer.BuildCustomHardwareCursors(activeCfg, effectiveScale, newCursors, newHotspots, nullptr, nullptr, capsKeyOn)) {
                         cursorGuard.SetCustomHardwareCursors(newCursors, newHotspots);
                         builtHwKey = desiredKey;
                         hasBuiltHwKey = true;
@@ -2370,9 +2403,9 @@ private:
                     : renderer.GetDpiScaleAt(curPt);
                 std::array<HCURSOR, CursorGuard::kSlotCount> newCursors{};
                 std::array<POINT, CursorGuard::kSlotCount> newHotspots{};
-                if (renderer.BuildCustomHardwareCursors(activeCfg, fallbackScale, newCursors, newHotspots)) {
+                if (renderer.BuildCustomHardwareCursors(activeCfg, fallbackScale, newCursors, newHotspots, nullptr, nullptr, capsKeyOn)) {
                     cursorGuard.SetCustomHardwareCursors(newCursors, newHotspots);
-                    builtHwKey = MakeHardwareCursorKey(activeCfg, fallbackScale);
+                    builtHwKey = MakeHardwareCursorKey(activeCfg, fallbackScale, capsKeyOn);
                     hasBuiltHwKey = true;
                     guard = cursorGuard.Update(
                         effectiveEnabled,
@@ -2420,13 +2453,18 @@ private:
                 effectiveEnabled &&
                 desktopAccessible &&
                 activeCfg.realInvertCursor &&
-                activeCfg.cursorStyle != CursorStyle::Native &&
-                activeCfg.cursorStyle != CursorStyle::CustomSkin;
+                renderCfg.cursorStyle != CursorStyle::Native &&
+                renderCfg.cursorStyle != CursorStyle::CustomSkin;
             backdropSampler.SetEnabled(wantBackdropInvert);
             backdropSampler.SetPaused(!visible || !showCursorShape);
 
             if (guard.requestTopmostRefresh) {
                 renderer.RefreshOverlayTopmost();
+            }
+
+            CursorShape effectiveShape = guard.shape;
+            if (capsKeyOn && effectiveShape == CursorShape::IBeam) {
+                effectiveShape = CursorShape::Arrow;
             }
 
             if (!visible) {
@@ -2437,16 +2475,16 @@ private:
                     localSamples.swap(pendingSamples_);
                     localClicks.swap(pendingClicks_);
                 }
-                if (guard.mode != prevMode || guard.shape != prevShape) {
+                if (guard.mode != prevMode || effectiveShape != prevShape) {
                     prevMode = guard.mode;
-                    prevShape = guard.shape;
+                    prevShape = effectiveShape;
                     needFinalStaticFrame = true;
                     motion.Reset(
-                        static_cast<float>(curPt.x),
-                        static_cast<float>(curPt.y),
+                        static_cast<float>(curPt.x) + 0.5f,
+                        static_cast<float>(curPt.y) + 0.5f,
                         NowSec(),
                         renderer.GetDpiScaleAt(curPt),
-                        guard.shape);
+                        effectiveShape);
                     lastSeenPt = curPt;
                 }
                 if (desktopAccessible) {
@@ -2501,17 +2539,17 @@ private:
             }
 
             const bool prevVisible = (prevMode != CursorControlMode::Suspended);
-            if (guard.mode != prevMode || guard.shape != prevShape) {
+            if (guard.mode != prevMode || effectiveShape != prevShape) {
                 prevMode = guard.mode;
-                prevShape = guard.shape;
+                prevShape = effectiveShape;
                 needFinalStaticFrame = true;
                 if (!prevVisible) {
                     motion.Reset(
-                        static_cast<float>(curPt.x),
-                        static_cast<float>(curPt.y),
+                        static_cast<float>(curPt.x) + 0.5f,
+                        static_cast<float>(curPt.y) + 0.5f,
                         nowSec,
                         renderer.GetDpiScaleAt(curPt),
-                        guard.shape);
+                        effectiveShape);
                     lastSeenPt = curPt;
                     // When resuming from Suspended (e.g. after screenshot overlay closes),
                     // proactively lift overlay topmost so the restored cursor is never hidden behind a window!
@@ -2525,7 +2563,7 @@ private:
                 motion.PushSample(s.x, s.y, s.t);
             }
             if (curPt.x != lastSeenPt.x || curPt.y != lastSeenPt.y) {
-                motion.PushSample(static_cast<float>(curPt.x), static_cast<float>(curPt.y), nowSec);
+                motion.PushSample(static_cast<float>(curPt.x) + 0.5f, static_cast<float>(curPt.y) + 0.5f, nowSec);
                 lastSeenPt = curPt;
                 needFinalStaticFrame = true;
             }
@@ -2535,12 +2573,12 @@ private:
             }
 
             float dpiScale = renderer.GetDpiScaleAt(curPt);
-            motion.StepInto(nowSec, dpiScale, activeCfg, showCursorShape, guard.shape, frameSnap);
+            motion.StepInto(nowSec, dpiScale, renderCfg, showCursorShape, effectiveShape, frameSnap);
 
             const bool animatedSkin =
                 showCursorShape &&
-                (activeCfg.cursorStyle == CursorStyle::CustomSkin) &&
-                renderer.IsCustomSkinAnimated(guard.shape);
+                (renderCfg.cursorStyle == CursorStyle::CustomSkin) &&
+                renderer.IsCustomSkinAnimated(effectiveShape);
             if (animatedSkin) {
                 frameSnap.isIdle = false;
             }
@@ -2564,7 +2602,7 @@ private:
                 // displayed (software overlay or custom hardware cursor). During TrailOnly
                 // with an app-owned cursor (e.g. screenshot crosshair), drawing it would
                 // leave a phantom cursor on top of an app that hid/replaced its pointer.
-                AppConfig frameCfg = activeCfg;
+                AppConfig frameCfg = renderCfg;
                 if (!showCursorShape && !guard.hardwareCursorActive) {
                     frameCfg.breathingEffect = false;
                 }
@@ -2594,7 +2632,7 @@ private:
                             frameSnap.morph <= 0.001f &&
                             frameSnap.clickPulse <= 0.001f &&
                             frameSnap.shapeBlend >= 0.999f &&
-                            !IsAnimatedCursorShape(guard.shape);
+                            !IsAnimatedCursorShape(effectiveShape);
                         if (onlySlowRestAnim) {
                             WaitBoundedSec(frameTimer, 0.022);
                         } else {
@@ -2617,6 +2655,9 @@ private:
                 }
 
                 DWORD timeoutMs = (cursorGuard.CurrentSlotMode() == HardwareSlotMode::CustomHardware) ? 1000u : 150u;
+                if (capsCursorMode) {
+                    timeoutMs = std::min<DWORD>(timeoutMs, 80u);
+                }
                 if (hwRebuildPending) {
                     DWORD rem = (hwRebuildReadyMs > tickMs) ? static_cast<DWORD>(hwRebuildReadyMs - tickMs) : 1u;
                     timeoutMs = std::min(timeoutMs, std::max<DWORD>(1u, rem));

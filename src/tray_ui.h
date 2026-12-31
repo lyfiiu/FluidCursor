@@ -66,7 +66,10 @@ enum TrayCmd : UINT {
     CMD_CHECK_UPDATES       = 1033,
     CMD_UPDATE_RESTART      = 1034,
     CMD_RESTORE_CURSOR      = 1040,
-    CMD_EXIT                = 1099
+    CMD_EXIT                = 1099,
+
+    CMD_USER_PRESET_BASE    = 1200,
+    CMD_USER_PRESET_MAX     = 1219
 };
 
 constexpr UINT WM_TRAY_ICON = WM_APP + 101;

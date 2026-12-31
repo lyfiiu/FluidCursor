@@ -350,5 +350,15 @@
   "Preview · Effects paused": "仅预览 · 特效已暂停",
   "Arc return": "弧线旋正",
   "Could not open config.json": "无法打开 config.json，请检查文件路径、访问权限和默认编辑器。",
-  "Profile saved": "与个人方案一致"
+  "Profile saved": "与个人方案一致",
+  "Cursor becomes A": "光标变为 A",
+  "Shake zoom": "晃动放大倍数",
+  "My presets": "我的预设",
+  "My preset": "我的预设",
+  "No saved presets yet": "还没有保存的预设",
+  "+ Save current as new preset...": "+ 保存当前为新预设...",
+  "Save preset": "保存预设",
+  "Enter preset name": "输入预设名称",
+  "Save": "保存",
+  "Cancel": "取消"
 }

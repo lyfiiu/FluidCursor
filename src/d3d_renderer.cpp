@@ -162,12 +162,13 @@ struct ShapeNormBounds {
 ShapeNormBounds ComputeNormalizedShapeBounds(CursorShape shape, CursorStyle style) {
     auto arrowBase = [&]() -> ShapeNormBounds {
         switch (style) {
-        case CursorStyle::Classic:    return { -0.08f, 0.74f, -0.08f, 1.12f };
+        case CursorStyle::Classic:    return { -0.14f, 0.74f, -0.08f, 1.12f };
         case CursorStyle::Osu:        return { -0.50f, 0.50f, -0.50f, 0.50f };
         case CursorStyle::Dot:        return { -0.30f, 0.30f, -0.30f, 0.30f };
         case CursorStyle::PaperPlane: return { -0.08f, 0.86f, -0.08f, 1.12f };
         case CursorStyle::Lightning:  return { -0.08f, 0.78f, -0.08f, 1.12f };
-        default:                      return { -0.08f, 0.80f, -0.08f, 1.08f };
+        case CursorStyle::CapsA:      return { -0.10f, 0.84f, -0.08f, 1.12f };
+        default:                      return { -0.14f, 0.80f, -0.08f, 1.08f };
         }
     };
     auto unionBounds = [](ShapeNormBounds a, ShapeNormBounds b) -> ShapeNormBounds {
@@ -190,10 +191,16 @@ ShapeNormBounds ComputeNormalizedShapeBounds(CursorShape shape, CursorStyle styl
     }
     case CursorShape::Help:
     case CursorShape::Pin:
-    case CursorShape::Person: {
+    case CursorShape::Person:
+    case CursorShape::Alias: {
         float cx = centeredStyle ? 0.66f : 0.92f;
         float cy = centeredStyle ? 0.54f : 0.62f;
-        return unionBounds(arrowBase(), { cx - 0.22f, cx + 0.22f, cy - 0.30f, cy + 0.32f });
+        return unionBounds(arrowBase(), { cx - 0.24f, cx + 0.24f, cy - 0.30f, cy + 0.32f });
+    }
+    case CursorShape::Copy: {
+        float cx = centeredStyle ? 0.68f : 0.86f;
+        float cy = centeredStyle ? 0.68f : 0.90f;
+        return unionBounds(arrowBase(), { cx - 0.48f, cx + 0.28f, cy - 0.46f, cy + 0.28f });
     }
     case CursorShape::Hand:
         return { -0.41f, 0.72f, -0.05f, 1.04f };
@@ -564,12 +571,9 @@ HWND D3DRenderer::CreateSingleOverlayWindow() {
         initX, initY, 1, 1,
         SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
 
-#ifndef WDA_EXCLUDEFROMCAPTURE
-#define WDA_EXCLUDEFROMCAPTURE 0x00000011
-#endif
-    if (excludeFromCapture_) {
-        SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
-    }
+    // Note (#89): Do NOT call SetWindowDisplayAffinity before the first UpdateLayeredWindow;
+    // SubmitTransparentOneByOne immediately binds WDA_EXCLUDEFROMCAPTURE after ULW_ALPHA creates
+    // the layered surface.
     return hwnd;
 }
 
@@ -1528,7 +1532,8 @@ bool D3DRenderer::BuildCustomHardwareCursors(
     std::array<HCURSOR, 16>& outCursors,
     std::array<POINT, 16>& outHotspots,
     std::array<HardwareCursorBakeMetrics, 16>* outMetrics,
-    const std::wstring* debugPreviewPngPath) {
+    const std::wstring* debugPreviewPngPath,
+    bool capsLockA) {
 
     const float safeScale = std::clamp(dpiScale, 0.20f, 4.0f);
     constexpr int kMaxDim = 128;
@@ -1574,9 +1579,13 @@ bool D3DRenderer::BuildCustomHardwareCursors(
     std::vector<uint8_t> premulBuf(static_cast<size_t>(kMaxDim) * static_cast<size_t>(kMaxDim) * 4u, 0u);
     std::vector<uint8_t> straightBuf(static_cast<size_t>(kMaxDim) * static_cast<size_t>(kMaxDim) * 4u, 0u);
 
+    const CursorStyle effectiveStyle = capsLockA ? CursorStyle::CapsA : cfg.cursorStyle;
     for (size_t i = 0; i < 16; ++i) {
-        const CursorShape shape = static_cast<CursorShape>(i);
-        const ShapeNormBounds nb = ComputeNormalizedShapeBounds(shape, cfg.cursorStyle);
+        CursorShape shape = static_cast<CursorShape>(i);
+        if (capsLockA && shape == CursorShape::IBeam) {
+            shape = CursorShape::Arrow;
+        }
+        const ShapeNormBounds nb = ComputeNormalizedShapeBounds(shape, effectiveStyle);
 
         const float rawL = std::max(cfg.arrowSize * safeScale, 10.0f);
         const float renderDpi = (safeScale >= 0.90f)
@@ -1622,6 +1631,7 @@ bool D3DRenderer::BuildCustomHardwareCursors(
         }
 
         AppConfig bakeCfg = cfg;
+        bakeCfg.cursorStyle = effectiveStyle;
         bakeCfg.arrowSize = finalL / finalDpi;
         bakeCfg.speedColors = false;
         bakeCfg.slashEffect = false;

@@ -65,23 +65,28 @@ void Compare(SdfRasterizer& r, GpuTiles& gpu) {
     RasterTarget rt{reference.data(), w, h, stride};
     int accelerated = 0, shared = 0;
     constexpr int shapes = static_cast<int>(CursorShape::Count);
-    constexpr int frames = shapes * 12 + 40;
+    static constexpr CursorStyle kTestStyles[] = {
+        CursorStyle::Skydive, CursorStyle::Classic, CursorStyle::Osu,
+        CursorStyle::Dot, CursorStyle::PaperPlane, CursorStyle::Lightning,
+        CursorStyle::CapsA
+    };
+    constexpr int frames = shapes * 14 + 40;
     for (int i = 0; i < frames; ++i) {
         AppConfig cfg{};
         cfg.preset = ThemePreset(i % 6);
-        cfg.cursorStyle = CursorStyle((i / shapes) % 6);
+        cfg.cursorStyle = kTestStyles[(i / shapes) % std::size(kTestStyles)];
         cfg.trailStyle = TrailStyle(i % 5);
         cfg.morphAnimation = i % 2 ? MorphAnimStyle::Grow : MorphAnimStyle::Spin;
         cfg.breathingEffect = (i % 7 == 0);
         cfg.glowWidth = (i % 5 == 0) ? 2.4f : ((i % 5 == 1) ? 0.5f : 1.0f);
         if (i % 3 == 0) cfg.customGlowColor2Hex = "#F472B6";
         cfg.arrowSize = 29.f;
-        const bool trail = i >= shapes * 12;
+        const bool trail = i >= shapes * 14;
         auto s = Sample(w, h, trail ? 128 : 0);
         s.currShape = i % shapes;
-        s.prevShape = i < shapes * 6 ? s.currShape : (i + 1) % shapes;
-        s.shapeBlend = i < shapes * 6 ? 1.f : .37f;
-        if (i >= shapes * 6) s.morph = trail ? .7f : .4f;
+        s.prevShape = i < shapes * 7 ? s.currShape : (i + 1) % shapes;
+        s.shapeBlend = i < shapes * 7 ? 1.f : .37f;
+        if (i >= shapes * 7) s.morph = trail ? .7f : .4f;
         s.masterOpacity = i % 3 ? 1.f : .66f;
         s.arrowAngle = i % 2 ? MotionEngine::kRestAngleRad : -1.33f;
         s.clickPulse = .35f;

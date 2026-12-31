@@ -502,6 +502,7 @@ AppConfig MakePresetTemplate(ThemePreset p) {
     t.enableMorph = true;
     t.breathingEffect = false;
     t.shakeToLocate = false;
+    t.shakeMaxScale = 2.6f;
     t.arrowOpacity = 0.94f;
     t.glowWidth = 1.0f;
     t.morphFullSpeed = 1050.0f;
@@ -660,6 +661,7 @@ void CopyAppearance(Target& dst, const Source& src, bool includeSkin) {
     dst.physicsMotionBlur = src.physicsMotionBlur;
     dst.clickPulse = src.clickPulse;
     dst.shakeToLocate = src.shakeToLocate;
+    dst.shakeMaxScale = src.shakeMaxScale;
     dst.arrowSize = src.arrowSize;
     dst.arrowOpacity = src.arrowOpacity;
     dst.glowStrength = src.glowStrength;
@@ -699,6 +701,7 @@ bool MatchesPresetTemplate(const AppConfig& cfg, ThemePreset p) {
            cfg.physicsMotionBlur == ref.physicsMotionBlur &&
            cfg.clickPulse == ref.clickPulse &&
            cfg.shakeToLocate == ref.shakeToLocate &&
+           NearF(cfg.shakeMaxScale, ref.shakeMaxScale) &&
            NearF(cfg.arrowSize, ref.arrowSize) &&
            NearF(cfg.arrowOpacity, ref.arrowOpacity) &&
            NearF(cfg.glowStrength, ref.glowStrength) &&
@@ -726,7 +729,7 @@ const std::unordered_set<std::string>& KnownTopLevelKeys() {
         "slashEffect", "morphInMs", "morphOutMs",
         "enableTrail", "enableMorph", "realInvertCursor", "invertMode",
         "rainbowCursor", "breathingEffect", "pauseInFullscreen", "clickPulse",
-        "physicsMotionBlur", "shakeToLocate", "cpuRendering", "gpuAcceleration",
+        "physicsMotionBlur", "shakeToLocate", "shakeMaxScale", "cpuRendering", "gpuAcceleration",
         "excludeFromCapture", "hardwareCursorMode", "autoHardwareCursorInRemote",
         "remoteCursorScale", "enableHotkeys", "toggleHotkey", "settingsHotkey",
         "hideTrayIcon", "capsLockIndicator", "capsLockIndicatorPos",
@@ -734,7 +737,7 @@ const std::unordered_set<std::string>& KnownTopLevelKeys() {
         "maxTrailNodes", "disabledProcesses",
         "customColor", "customAccent", "customGlowColor2", "customTrailColor",
         "customSkinPath", "customSkinOffsetX", "customSkinOffsetY",
-        "savedProfile"
+        "savedProfile", "userPresets"
     };
     return kKeys;
 }
@@ -883,7 +886,7 @@ MorphAnimStyle ParseMorphAnimStyleKey(const std::string& key) {
 const wchar_t* CapsLockPosDisplayName(CapsLockPos pos) {
     switch (pos) {
     case CapsLockPos::Corner: return fc::i18n::Tr(L"Bottom-right");
-    case CapsLockPos::Cursor: return fc::i18n::Tr(L"Follow cursor");
+    case CapsLockPos::Cursor: return fc::i18n::Tr(L"Cursor becomes A");
     default:                  return fc::i18n::Tr(L"Bottom-center");
     }
 }
@@ -1070,6 +1073,18 @@ void AppConfig::SyncPresetFromValues() {
 }
 
 std::wstring AppConfig::FormatActivePresetLabel() const {
+    const int userIdx = FindMatchingUserPreset();
+    if (userIdx >= 0 && static_cast<size_t>(userIdx) < userPresets.size()) {
+        const std::string& nm = userPresets[static_cast<size_t>(userIdx)].name;
+        if (!nm.empty()) {
+            int len = MultiByteToWideChar(CP_UTF8, 0, nm.c_str(), -1, nullptr, 0);
+            if (len > 1) {
+                std::wstring out(static_cast<size_t>(len - 1), L'\0');
+                MultiByteToWideChar(CP_UTF8, 0, nm.c_str(), -1, out.data(), len);
+                return out;
+            }
+        }
+    }
     const ThemePreset matched = DetectMatchingPreset();
     if (matched != ThemePreset::Custom) {
         return PresetDisplayName(matched);
@@ -1078,6 +1093,46 @@ std::wstring AppConfig::FormatActivePresetLabel() const {
         return std::wstring(PresetDisplayName(basePreset)) + fc::i18n::Tr(L" · Edited");
     }
     return fc::i18n::Tr(L"Custom");
+}
+
+bool AppConfig::ProfileMatchesAppearance(const SavedProfile& a, const SavedProfile& b) {
+    return a.valid && b.valid &&
+           a.basePreset == b.basePreset &&
+           a.cursorStyle == b.cursorStyle &&
+           a.trailStyle == b.trailStyle &&
+           a.morphAnimation == b.morphAnimation &&
+           a.enableTrail == b.enableTrail &&
+           a.enableMorph == b.enableMorph &&
+           a.realInvertCursor == b.realInvertCursor &&
+           a.invertMode == b.invertMode &&
+           a.rainbowCursor == b.rainbowCursor &&
+           a.breathingEffect == b.breathingEffect &&
+           a.speedColors == b.speedColors &&
+           a.slashEffect == b.slashEffect &&
+           a.sparkParticles == b.sparkParticles &&
+           a.physicsMotionBlur == b.physicsMotionBlur &&
+           a.clickPulse == b.clickPulse &&
+           a.shakeToLocate == b.shakeToLocate &&
+           NearF(a.shakeMaxScale, b.shakeMaxScale) &&
+           NearF(a.arrowSize, b.arrowSize) &&
+           NearF(a.arrowOpacity, b.arrowOpacity) &&
+           NearF(a.glowStrength, b.glowStrength) &&
+           NearF(a.glowWidth, b.glowWidth) &&
+           NearF(a.trailWidth, b.trailWidth) &&
+           NearF(a.trailDurationMs, b.trailDurationMs) &&
+           NearF(a.trailOpacity, b.trailOpacity) &&
+           NearF(a.morphStartSpeed, b.morphStartSpeed) &&
+           NearF(a.morphFullSpeed, b.morphFullSpeed) &&
+           NearF(a.morphInMs, b.morphInMs) &&
+           NearF(a.morphOutMs, b.morphOutMs) &&
+           a.maxTrailNodes == b.maxTrailNodes &&
+           SameHex(a.customColorHex, b.customColorHex) &&
+           SameHex(a.customAccentHex, b.customAccentHex) &&
+           SameHex(a.customGlowColor2Hex, b.customGlowColor2Hex) &&
+           SameHex(a.customTrailHex, b.customTrailHex) &&
+           a.customSkinPath == b.customSkinPath &&
+           NearF(a.customSkinOffsetX, b.customSkinOffsetX) &&
+           NearF(a.customSkinOffsetY, b.customSkinOffsetY);
 }
 
 SavedProfile AppConfig::CurrentProfile() const {
@@ -1100,6 +1155,60 @@ bool AppConfig::ApplySavedProfile() {
 
 void AppConfig::ClearSavedProfile() {
     savedProfile = SavedProfile{};
+}
+
+int AppConfig::FindMatchingUserPreset() const {
+    const SavedProfile cur = CurrentProfile();
+    for (size_t i = 0; i < userPresets.size(); ++i) {
+        if (ProfileMatchesAppearance(cur, userPresets[i])) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+int AppConfig::SaveOrUpdateUserPreset(const std::string& rawName) {
+    std::string trimmed = Trim(rawName);
+    if (trimmed.empty()) {
+        trimmed = "Preset " + std::to_string(userPresets.size() + 1);
+    }
+    if (trimmed.size() > 48) {
+        trimmed.resize(48);
+    }
+    SavedProfile p = CurrentProfile();
+    p.name = trimmed;
+    for (size_t i = 0; i < userPresets.size(); ++i) {
+        if (userPresets[i].name == trimmed) {
+            userPresets[i] = p;
+            if (i == 0) savedProfile = p;
+            return static_cast<int>(i);
+        }
+    }
+    if (userPresets.size() >= 20) {
+        userPresets.back() = p;
+        return static_cast<int>(userPresets.size() - 1);
+    }
+    userPresets.push_back(std::move(p));
+    if (userPresets.size() == 1) savedProfile = userPresets[0];
+    return static_cast<int>(userPresets.size() - 1);
+}
+
+bool AppConfig::ApplyUserPreset(size_t index) {
+    if (index >= userPresets.size() || !userPresets[index].valid) return false;
+    CopyAppearance(*this, userPresets[index], true);
+    SyncPresetFromValues();
+    return true;
+}
+
+bool AppConfig::DeleteUserPreset(size_t index) {
+    if (index >= userPresets.size()) return false;
+    userPresets.erase(userPresets.begin() + static_cast<ptrdiff_t>(index));
+    if (userPresets.empty()) {
+        savedProfile = SavedProfile{};
+    } else if (index == 0) {
+        savedProfile = userPresets[0];
+    }
+    return true;
 }
 
 ConfigManager::ConfigManager(const std::wstring& path) : path_(path) {}
@@ -1260,6 +1369,7 @@ bool ConfigManager::Load() {
     GetJsonBool(root, "clickPulse", cand.clickPulse);
     GetJsonBool(root, "physicsMotionBlur", cand.physicsMotionBlur);
     GetJsonBool(root, "shakeToLocate", cand.shakeToLocate);
+    GetJsonFloat(root, "shakeMaxScale", cand.shakeMaxScale);
     GetJsonBool(root, "cpuRendering", cand.cpuRendering);
     GetJsonBool(root, "gpuAcceleration", cand.gpuAcceleration);
     GetJsonBool(root, "excludeFromCapture", cand.excludeFromCapture);
@@ -1310,60 +1420,83 @@ bool ConfigManager::Load() {
         if (!hasCustomTrail || cand.customTrailHex.empty()) cand.customTrailHex = tpl.customTrailHex;
     }
 
-    cand.savedProfile = SavedProfile{};
-    if (const JsonValue* spObj = root.Find("savedProfile"); spObj && spObj->type == JsonValue::Type::Object) {
+    auto parseProfileObj = [&](const JsonValue& spObj) -> SavedProfile {
         SavedProfile sp{};
         sp.valid = true;
         std::string spStr;
-        if (GetJsonString(*spObj, "basePreset", spStr)) {
+        GetJsonString(spObj, "name", sp.name);
+        if (GetJsonString(spObj, "basePreset", spStr)) {
             ThemePreset bp = ParsePresetKey(spStr);
             sp.basePreset = (bp != ThemePreset::Custom) ? bp : ThemePreset::Invert;
         }
-        if (GetJsonString(*spObj, "cursorStyle", spStr)) sp.cursorStyle = ParseCursorStyleKey(spStr);
-        if (GetJsonString(*spObj, "trailStyle", spStr)) sp.trailStyle = ParseTrailStyleKey(spStr);
-        if (GetJsonString(*spObj, "morphAnimation", spStr)) sp.morphAnimation = ParseMorphAnimStyleKey(spStr);
-        GetJsonBool(*spObj, "enableTrail", sp.enableTrail);
-        GetJsonBool(*spObj, "enableMorph", sp.enableMorph);
-        GetJsonBool(*spObj, "realInvertCursor", sp.realInvertCursor);
-        if (GetJsonString(*spObj, "invertMode", spStr)) {
+        if (GetJsonString(spObj, "cursorStyle", spStr)) sp.cursorStyle = ParseCursorStyleKey(spStr);
+        if (GetJsonString(spObj, "trailStyle", spStr)) sp.trailStyle = ParseTrailStyleKey(spStr);
+        if (GetJsonString(spObj, "morphAnimation", spStr)) sp.morphAnimation = ParseMorphAnimStyleKey(spStr);
+        GetJsonBool(spObj, "enableTrail", sp.enableTrail);
+        GetJsonBool(spObj, "enableMorph", sp.enableMorph);
+        GetJsonBool(spObj, "realInvertCursor", sp.realInvertCursor);
+        if (GetJsonString(spObj, "invertMode", spStr)) {
             sp.invertMode = ParseInvertModeKey(spStr);
             sp.realInvertCursor = (sp.invertMode != InvertMode::Off);
         } else {
             sp.invertMode = sp.realInvertCursor ? InvertMode::Color : InvertMode::Off;
         }
-        GetJsonBool(*spObj, "rainbowCursor", sp.rainbowCursor);
+        GetJsonBool(spObj, "rainbowCursor", sp.rainbowCursor);
         if (sp.realInvertCursor) sp.rainbowCursor = false;
-        GetJsonBool(*spObj, "breathingEffect", sp.breathingEffect);
-        GetJsonBool(*spObj, "speedColors", sp.speedColors);
-        GetJsonBool(*spObj, "slashEffect", sp.slashEffect);
-        GetJsonBool(*spObj, "sparkParticles", sp.sparkParticles);
-        GetJsonBool(*spObj, "physicsMotionBlur", sp.physicsMotionBlur);
-        GetJsonBool(*spObj, "clickPulse", sp.clickPulse);
-        GetJsonBool(*spObj, "shakeToLocate", sp.shakeToLocate);
-        GetJsonFloat(*spObj, "arrowSize", sp.arrowSize);
-        GetJsonFloat(*spObj, "arrowOpacity", sp.arrowOpacity);
-        GetJsonFloat(*spObj, "glowStrength", sp.glowStrength);
-        GetJsonFloat(*spObj, "glowWidth", sp.glowWidth);
-        GetJsonFloat(*spObj, "trailWidth", sp.trailWidth);
-        GetJsonFloat(*spObj, "trailDurationMs", sp.trailDurationMs);
-        GetJsonFloat(*spObj, "trailOpacity", sp.trailOpacity);
-        GetJsonFloat(*spObj, "morphStartSpeed", sp.morphStartSpeed);
-        if (!GetJsonFloat(*spObj, "morphFullSpeed", sp.morphFullSpeed)) {
+        GetJsonBool(spObj, "breathingEffect", sp.breathingEffect);
+        GetJsonBool(spObj, "speedColors", sp.speedColors);
+        GetJsonBool(spObj, "slashEffect", sp.slashEffect);
+        GetJsonBool(spObj, "sparkParticles", sp.sparkParticles);
+        GetJsonBool(spObj, "physicsMotionBlur", sp.physicsMotionBlur);
+        GetJsonBool(spObj, "clickPulse", sp.clickPulse);
+        GetJsonBool(spObj, "shakeToLocate", sp.shakeToLocate);
+        GetJsonFloat(spObj, "shakeMaxScale", sp.shakeMaxScale);
+        GetJsonFloat(spObj, "arrowSize", sp.arrowSize);
+        GetJsonFloat(spObj, "arrowOpacity", sp.arrowOpacity);
+        GetJsonFloat(spObj, "glowStrength", sp.glowStrength);
+        GetJsonFloat(spObj, "glowWidth", sp.glowWidth);
+        GetJsonFloat(spObj, "trailWidth", sp.trailWidth);
+        GetJsonFloat(spObj, "trailDurationMs", sp.trailDurationMs);
+        GetJsonFloat(spObj, "trailOpacity", sp.trailOpacity);
+        GetJsonFloat(spObj, "morphStartSpeed", sp.morphStartSpeed);
+        if (!GetJsonFloat(spObj, "morphFullSpeed", sp.morphFullSpeed)) {
             sp.morphFullSpeed = std::max(sp.morphStartSpeed + 480.0f, 1050.0f);
         }
-        GetJsonFloat(*spObj, "morphInMs", sp.morphInMs);
-        GetJsonFloat(*spObj, "morphOutMs", sp.morphOutMs);
-        GetJsonInt(*spObj, "maxTrailNodes", sp.maxTrailNodes);
-        GetJsonString(*spObj, "customColor", sp.customColorHex);
-        GetJsonString(*spObj, "customAccent", sp.customAccentHex);
-        if (!GetJsonString(*spObj, "customGlowColor2", sp.customGlowColor2Hex)) {
+        GetJsonFloat(spObj, "morphInMs", sp.morphInMs);
+        GetJsonFloat(spObj, "morphOutMs", sp.morphOutMs);
+        GetJsonInt(spObj, "maxTrailNodes", sp.maxTrailNodes);
+        GetJsonString(spObj, "customColor", sp.customColorHex);
+        GetJsonString(spObj, "customAccent", sp.customAccentHex);
+        if (!GetJsonString(spObj, "customGlowColor2", sp.customGlowColor2Hex)) {
             sp.customGlowColor2Hex.clear();
         }
-        GetJsonString(*spObj, "customTrailColor", sp.customTrailHex);
-        GetJsonString(*spObj, "customSkinPath", sp.customSkinPath);
-        GetJsonFloat(*spObj, "customSkinOffsetX", sp.customSkinOffsetX);
-        GetJsonFloat(*spObj, "customSkinOffsetY", sp.customSkinOffsetY);
-        cand.savedProfile = std::move(sp);
+        GetJsonString(spObj, "customTrailColor", sp.customTrailHex);
+        GetJsonString(spObj, "customSkinPath", sp.customSkinPath);
+        GetJsonFloat(spObj, "customSkinOffsetX", sp.customSkinOffsetX);
+        GetJsonFloat(spObj, "customSkinOffsetY", sp.customSkinOffsetY);
+        return sp;
+    };
+
+    cand.savedProfile = SavedProfile{};
+    if (const JsonValue* spObj = root.Find("savedProfile"); spObj && spObj->type == JsonValue::Type::Object) {
+        cand.savedProfile = parseProfileObj(*spObj);
+    }
+    cand.userPresets.clear();
+    if (const JsonValue* upArr = root.Find("userPresets"); upArr && upArr->type == JsonValue::Type::Array) {
+        for (const auto& elem : upArr->arr) {
+            if (elem.type != JsonValue::Type::Object) continue;
+            if (cand.userPresets.size() >= 20) break;
+            SavedProfile sp = parseProfileObj(elem);
+            if (sp.name.empty()) {
+                sp.name = "Preset " + std::to_string(cand.userPresets.size() + 1);
+            }
+            cand.userPresets.push_back(std::move(sp));
+        }
+    } else if (cand.savedProfile.valid) {
+        // Seamless one-time migration from legacy single savedProfile -> userPresets[0]
+        SavedProfile migrated = cand.savedProfile;
+        if (migrated.name.empty()) migrated.name = "Preset 1";
+        cand.userPresets.push_back(std::move(migrated));
     }
 
     // Capture any unrecognized top-level fields so Save() preserves them verbatim.
@@ -1396,6 +1529,9 @@ bool ConfigManager::Load() {
 
 void ConfigManager::ClampConfig(AppConfig& cfg) {
     if (!cfg.gpuAcceleration) cfg.cpuRendering = true;
+    if (static_cast<int>(cfg.cursorStyle) < 0 || static_cast<int>(cfg.cursorStyle) > static_cast<int>(CursorStyle::CustomSkin)) {
+        cfg.cursorStyle = CursorStyle::Skydive;
+    }
     auto clampParam = [](float v, ParamId pid) {
         const auto& r = kParamRanges[static_cast<int>(pid)];
         return std::clamp(v, r.minVal, r.maxVal);
@@ -1417,6 +1553,7 @@ void ConfigManager::ClampConfig(AppConfig& cfg) {
     cfg.remoteCursorScale = std::clamp(cfg.remoteCursorScale, 0.20f, 2.50f);
     cfg.customSkinOffsetX = clampParam(cfg.customSkinOffsetX, ParamId::CustomSkinOffsetX);
     cfg.customSkinOffsetY = clampParam(cfg.customSkinOffsetY, ParamId::CustomSkinOffsetY);
+    cfg.shakeMaxScale     = clampParam(cfg.shakeMaxScale, ParamId::ShakeMaxScale);
     cfg.realInvertCursor  = (cfg.invertMode != InvertMode::Off);
     if (cfg.realInvertCursor) {
         cfg.rainbowCursor = false;
@@ -1424,8 +1561,8 @@ void ConfigManager::ClampConfig(AppConfig& cfg) {
     if (cfg.basePreset == ThemePreset::Custom) {
         cfg.basePreset = ThemePreset::Invert;
     }
-    if (cfg.savedProfile.valid) {
-        auto& sp = cfg.savedProfile;
+    auto clampProfile = [&](SavedProfile& sp) {
+        if (!sp.valid) return;
         if (sp.basePreset == ThemePreset::Custom) sp.basePreset = ThemePreset::Invert;
         sp.arrowSize         = clampParam(sp.arrowSize, ParamId::ArrowSize);
         sp.arrowOpacity      = std::clamp(sp.arrowOpacity, 0.2f, 1.0f);
@@ -1442,8 +1579,13 @@ void ConfigManager::ClampConfig(AppConfig& cfg) {
         sp.maxTrailNodes     = std::clamp(sp.maxTrailNodes, 12, 128);
         sp.customSkinOffsetX = clampParam(sp.customSkinOffsetX, ParamId::CustomSkinOffsetX);
         sp.customSkinOffsetY = clampParam(sp.customSkinOffsetY, ParamId::CustomSkinOffsetY);
+        sp.shakeMaxScale     = clampParam(sp.shakeMaxScale, ParamId::ShakeMaxScale);
         sp.realInvertCursor  = (sp.invertMode != InvertMode::Off);
         if (sp.realInvertCursor) sp.rainbowCursor = false;
+    };
+    clampProfile(cfg.savedProfile);
+    for (auto& up : cfg.userPresets) {
+        clampProfile(up);
     }
     cfg.hideSystemArrow = true;
     cfg.directionalRecovery = true;
@@ -1581,6 +1723,7 @@ bool ConfigManager::Save(bool forceOverwrite) {
         ofs << "  \"clickPulse\": " << (config_.clickPulse ? "true" : "false") << ",\n";
         ofs << "  \"physicsMotionBlur\": " << (config_.physicsMotionBlur ? "true" : "false") << ",\n";
         ofs << "  \"shakeToLocate\": " << (config_.shakeToLocate ? "true" : "false") << ",\n";
+        ofs << "  \"shakeMaxScale\": " << config_.shakeMaxScale << ",\n";
         ofs << "  \"cpuRendering\": " << (config_.cpuRendering ? "true" : "false") << ",\n";
         ofs << "  \"gpuAcceleration\": " << (config_.gpuAcceleration ? "true" : "false") << ",\n";
         ofs << "  \"excludeFromCapture\": " << (config_.excludeFromCapture ? "true" : "false") << ",\n";
@@ -1611,45 +1754,60 @@ bool ConfigManager::Save(bool forceOverwrite) {
         ofs << "  \"customSkinPath\": \"" << EscapeJsonString(config_.customSkinPath) << "\",\n";
         ofs << "  \"customSkinOffsetX\": " << config_.customSkinOffsetX << ",\n";
         ofs << "  \"customSkinOffsetY\": " << config_.customSkinOffsetY;
+        auto writeProfileBody = [&](const SavedProfile& sp, const char* ind, bool includeName) {
+            if (includeName) {
+                ofs << ind << "\"name\": \"" << EscapeJsonString(sp.name) << "\",\n";
+            }
+            ofs << ind << "\"basePreset\": \"" << PresetKeyName(sp.basePreset) << "\",\n";
+            ofs << ind << "\"cursorStyle\": \"" << CursorStyleKeyName(sp.cursorStyle) << "\",\n";
+            ofs << ind << "\"trailStyle\": \"" << TrailStyleKeyName(sp.trailStyle) << "\",\n";
+            ofs << ind << "\"morphAnimation\": \"" << MorphAnimStyleKeyName(sp.morphAnimation) << "\",\n";
+            ofs << ind << "\"enableTrail\": " << (sp.enableTrail ? "true" : "false") << ",\n";
+            ofs << ind << "\"enableMorph\": " << (sp.enableMorph ? "true" : "false") << ",\n";
+            ofs << ind << "\"realInvertCursor\": " << ((sp.invertMode != InvertMode::Off) ? "true" : "false") << ",\n";
+            ofs << ind << "\"invertMode\": \"" << InvertModeKeyName(sp.invertMode) << "\",\n";
+            ofs << ind << "\"rainbowCursor\": " << (sp.rainbowCursor ? "true" : "false") << ",\n";
+            ofs << ind << "\"breathingEffect\": " << (sp.breathingEffect ? "true" : "false") << ",\n";
+            ofs << ind << "\"speedColors\": " << (sp.speedColors ? "true" : "false") << ",\n";
+            ofs << ind << "\"slashEffect\": " << (sp.slashEffect ? "true" : "false") << ",\n";
+            ofs << ind << "\"sparkParticles\": " << (sp.sparkParticles ? "true" : "false") << ",\n";
+            ofs << ind << "\"physicsMotionBlur\": " << (sp.physicsMotionBlur ? "true" : "false") << ",\n";
+            ofs << ind << "\"clickPulse\": " << (sp.clickPulse ? "true" : "false") << ",\n";
+            ofs << ind << "\"shakeToLocate\": " << (sp.shakeToLocate ? "true" : "false") << ",\n";
+            ofs << ind << "\"shakeMaxScale\": " << sp.shakeMaxScale << ",\n";
+            ofs << ind << "\"arrowSize\": " << sp.arrowSize << ",\n";
+            ofs << ind << "\"arrowOpacity\": " << sp.arrowOpacity << ",\n";
+            ofs << ind << "\"glowStrength\": " << sp.glowStrength << ",\n";
+            ofs << ind << "\"glowWidth\": " << sp.glowWidth << ",\n";
+            ofs << ind << "\"trailWidth\": " << sp.trailWidth << ",\n";
+            ofs << ind << "\"trailDurationMs\": " << sp.trailDurationMs << ",\n";
+            ofs << ind << "\"trailOpacity\": " << sp.trailOpacity << ",\n";
+            ofs << ind << "\"morphStartSpeed\": " << sp.morphStartSpeed << ",\n";
+            ofs << ind << "\"morphFullSpeed\": " << sp.morphFullSpeed << ",\n";
+            ofs << ind << "\"morphInMs\": " << sp.morphInMs << ",\n";
+            ofs << ind << "\"morphOutMs\": " << sp.morphOutMs << ",\n";
+            ofs << ind << "\"maxTrailNodes\": " << sp.maxTrailNodes << ",\n";
+            ofs << ind << "\"customColor\": \"" << EscapeJsonString(sp.customColorHex) << "\",\n";
+            ofs << ind << "\"customAccent\": \"" << EscapeJsonString(sp.customAccentHex) << "\",\n";
+            ofs << ind << "\"customGlowColor2\": \"" << EscapeJsonString(sp.customGlowColor2Hex) << "\",\n";
+            ofs << ind << "\"customTrailColor\": \"" << EscapeJsonString(sp.customTrailHex) << "\",\n";
+            ofs << ind << "\"customSkinPath\": \"" << EscapeJsonString(sp.customSkinPath) << "\",\n";
+            ofs << ind << "\"customSkinOffsetX\": " << sp.customSkinOffsetX << ",\n";
+            ofs << ind << "\"customSkinOffsetY\": " << sp.customSkinOffsetY << "\n";
+        };
         if (config_.savedProfile.valid) {
-            const auto& sp = config_.savedProfile;
             ofs << ",\n  \"savedProfile\": {\n";
-            ofs << "    \"basePreset\": \"" << PresetKeyName(sp.basePreset) << "\",\n";
-            ofs << "    \"cursorStyle\": \"" << CursorStyleKeyName(sp.cursorStyle) << "\",\n";
-            ofs << "    \"trailStyle\": \"" << TrailStyleKeyName(sp.trailStyle) << "\",\n";
-            ofs << "    \"morphAnimation\": \"" << MorphAnimStyleKeyName(sp.morphAnimation) << "\",\n";
-            ofs << "    \"enableTrail\": " << (sp.enableTrail ? "true" : "false") << ",\n";
-            ofs << "    \"enableMorph\": " << (sp.enableMorph ? "true" : "false") << ",\n";
-            ofs << "    \"realInvertCursor\": " << ((sp.invertMode != InvertMode::Off) ? "true" : "false") << ",\n";
-            ofs << "    \"invertMode\": \"" << InvertModeKeyName(sp.invertMode) << "\",\n";
-            ofs << "    \"rainbowCursor\": " << (sp.rainbowCursor ? "true" : "false") << ",\n";
-            ofs << "    \"breathingEffect\": " << (sp.breathingEffect ? "true" : "false") << ",\n";
-            ofs << "    \"speedColors\": " << (sp.speedColors ? "true" : "false") << ",\n";
-            ofs << "    \"slashEffect\": " << (sp.slashEffect ? "true" : "false") << ",\n";
-            ofs << "    \"sparkParticles\": " << (sp.sparkParticles ? "true" : "false") << ",\n";
-            ofs << "    \"physicsMotionBlur\": " << (sp.physicsMotionBlur ? "true" : "false") << ",\n";
-            ofs << "    \"clickPulse\": " << (sp.clickPulse ? "true" : "false") << ",\n";
-            ofs << "    \"shakeToLocate\": " << (sp.shakeToLocate ? "true" : "false") << ",\n";
-            ofs << "    \"arrowSize\": " << sp.arrowSize << ",\n";
-            ofs << "    \"arrowOpacity\": " << sp.arrowOpacity << ",\n";
-            ofs << "    \"glowStrength\": " << sp.glowStrength << ",\n";
-            ofs << "    \"glowWidth\": " << sp.glowWidth << ",\n";
-            ofs << "    \"trailWidth\": " << sp.trailWidth << ",\n";
-            ofs << "    \"trailDurationMs\": " << sp.trailDurationMs << ",\n";
-            ofs << "    \"trailOpacity\": " << sp.trailOpacity << ",\n";
-            ofs << "    \"morphStartSpeed\": " << sp.morphStartSpeed << ",\n";
-            ofs << "    \"morphFullSpeed\": " << sp.morphFullSpeed << ",\n";
-            ofs << "    \"morphInMs\": " << sp.morphInMs << ",\n";
-            ofs << "    \"morphOutMs\": " << sp.morphOutMs << ",\n";
-            ofs << "    \"maxTrailNodes\": " << sp.maxTrailNodes << ",\n";
-            ofs << "    \"customColor\": \"" << EscapeJsonString(sp.customColorHex) << "\",\n";
-            ofs << "    \"customAccent\": \"" << EscapeJsonString(sp.customAccentHex) << "\",\n";
-            ofs << "    \"customGlowColor2\": \"" << EscapeJsonString(sp.customGlowColor2Hex) << "\",\n";
-            ofs << "    \"customTrailColor\": \"" << EscapeJsonString(sp.customTrailHex) << "\",\n";
-            ofs << "    \"customSkinPath\": \"" << EscapeJsonString(sp.customSkinPath) << "\",\n";
-            ofs << "    \"customSkinOffsetX\": " << sp.customSkinOffsetX << ",\n";
-            ofs << "    \"customSkinOffsetY\": " << sp.customSkinOffsetY << "\n";
+            writeProfileBody(config_.savedProfile, "    ", false);
             ofs << "  }";
+        }
+        if (!config_.userPresets.empty()) {
+            ofs << ",\n  \"userPresets\": [\n";
+            for (size_t i = 0; i < config_.userPresets.size(); ++i) {
+                ofs << "    {\n";
+                writeProfileBody(config_.userPresets[i], "      ", true);
+                ofs << "    }" << (i + 1 < config_.userPresets.size() ? ",\n" : "\n");
+            }
+            ofs << "  ]";
         }
         for (const auto& [uk, uv] : unknownTopFields_) {
             ofs << ",\n  \"" << EscapeJsonString(uk) << "\": " << uv;
@@ -1749,6 +1907,7 @@ void AppConfig::RestoreDefaults() {
     AppConfig defaults;
     defaults.language = std::move(language);
     defaults.savedProfile = std::move(savedProfile);
+    defaults.userPresets = std::move(userPresets);
     *this = std::move(defaults);
 }
 

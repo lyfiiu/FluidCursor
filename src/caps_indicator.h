@@ -45,8 +45,11 @@ public:
         pos_ = pos;
         excludeFromCapture_ = excludeFromCapture;
 
-        if (!enabled_) {
-            Shutdown();
+        // Cursor mode renders an uppercase 'A' directly inside the 144Hz+ SDF cursor pipeline
+        // with zero extra HWND, zero DWM SetWindowPos overhead, and zero frame drops.
+        if (!enabled_ || pos_ == CapsLockPos::Cursor) {
+            DestroyPillWindow();
+            DestroyTimerWindow();
             return;
         }
         EnsureTimerWindow();
@@ -55,20 +58,20 @@ public:
                 ApplyCaptureExclusion();
             }
             lastMon_ = nullptr;
-            lastMx_ = -999999;
-            lastMy_ = -999999;
+            lastRect_ = {};
             SyncNow(true);
         }
     }
 
     void RefreshLanguage() {
-        if (!enabled_ || !timerHwnd_) return;
+        if (!enabled_ || pos_ == CapsLockPos::Cursor || !timerHwnd_) return;
         lastMon_ = nullptr;
+        cachedMeasureDpi_ = 0;
         SyncNow(true);
     }
 
     void PollTick() {
-        if (!enabled_) return;
+        if (!enabled_ || pos_ == CapsLockPos::Cursor) return;
         SyncNow(false);
     }
 
@@ -129,13 +132,15 @@ private:
     }
 
     static UINT QueryDpiForMonitor(HMONITOR hMon) {
-        if (HMODULE hShcore = LoadLibraryW(L"shcore.dll")) {
-            using GetDpiForMonitorFn = HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*);
-            auto fn = reinterpret_cast<GetDpiForMonitorFn>(GetProcAddress(hShcore, "GetDpiForMonitor"));
-            UINT dx = 96, dy = 96;
-            bool ok = (fn && SUCCEEDED(fn(hMon, 0 /*MDT_EFFECTIVE_DPI*/, &dx, &dy)) && dx >= 96);
-            FreeLibrary(hShcore);
-            if (ok) return dx;
+        using GetDpiForMonitorFn = HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*);
+        static GetDpiForMonitorFn fn = []() -> GetDpiForMonitorFn {
+            HMODULE hShcore = GetModuleHandleW(L"shcore.dll");
+            if (!hShcore) hShcore = LoadLibraryW(L"shcore.dll");
+            return hShcore ? reinterpret_cast<GetDpiForMonitorFn>(GetProcAddress(hShcore, "GetDpiForMonitor")) : nullptr;
+        }();
+        UINT dx = 96, dy = 96;
+        if (fn && SUCCEEDED(fn(hMon, 0 /*MDT_EFFECTIVE_DPI*/, &dx, &dy)) && dx >= 96) {
+            return dx;
         }
         return 96;
     }
@@ -212,7 +217,10 @@ private:
     }
 
     void SyncNow(bool forceLayout) {
-        if (!enabled_) return;
+        if (!enabled_ || pos_ == CapsLockPos::Cursor) {
+            DestroyPillWindow();
+            return;
+        }
         const bool capsOn = IsCapsLockOn();
         if (!capsOn) {
             DestroyPillWindow();
@@ -222,10 +230,8 @@ private:
         POINT pt{};
         if (!GetCursorPos(&pt)) return;
         HMONITOR hMon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
-        const bool movedEnough = (pos_ == CapsLockPos::Cursor) &&
-            (std::abs(pt.x - lastMx_) >= 4 || std::abs(pt.y - lastMy_) >= 4);
         const bool alreadyOpen = (pillHwnd_ != nullptr && IsWindow(pillHwnd_));
-        if (!forceLayout && alreadyOpen && hMon == lastMon_ && !movedEnough) {
+        if (!forceLayout && alreadyOpen && hMon == lastMon_) {
             return;
         }
 
@@ -237,9 +243,9 @@ private:
         const float scale = static_cast<float>(dpi_) / 96.0f;
         const std::wstring text = fc::i18n::Tr(L"CAPS LOCK");
 
-        int w = static_cast<int>(std::lround(138.0f * scale));
-        int h = static_cast<int>(std::lround(32.0f * scale));
-        {
+        if (cachedMeasureDpi_ != dpi_ || cachedMeasureText_ != text) {
+            int w = static_cast<int>(std::lround(138.0f * scale));
+            int h = static_cast<int>(std::lround(32.0f * scale));
             HDC hdc = GetDC(nullptr);
             if (hdc) {
                 Gdiplus::Graphics g(hdc);
@@ -251,7 +257,13 @@ private:
                              static_cast<int>(std::ceil(box.Width + 46.0f * scale)));
                 ReleaseDC(nullptr, hdc);
             }
+            cachedPillW_ = w;
+            cachedPillH_ = h;
+            cachedMeasureDpi_ = dpi_;
+            cachedMeasureText_ = text;
         }
+        const int w = cachedPillW_;
+        const int h = cachedPillH_;
 
         const RECT& wa = mi.rcWork;
         const int margin = static_cast<int>(std::lround(18.0f * scale));
@@ -261,26 +273,18 @@ private:
         if (pos_ == CapsLockPos::Corner) {
             x = wa.right - w - margin;
             y = wa.bottom - h - margin;
-        } else if (pos_ == CapsLockPos::Cursor) {
-            const int off = static_cast<int>(std::lround(20.0f * scale));
-            x = pt.x + off;
-            y = pt.y + off;
-            if (x + w > wa.right - 6) x = pt.x - w - static_cast<int>(std::lround(12.0f * scale));
-            if (y + h > wa.bottom - 6) y = pt.y - h - static_cast<int>(std::lround(12.0f * scale));
-            x = std::clamp<int>(x, wa.left + 6, std::max<int>(wa.left + 6, wa.right - w - 6));
-            y = std::clamp<int>(y, wa.top + 6, std::max<int>(wa.top + 6, wa.bottom - h - 6));
         }
 
         lastMon_ = hMon;
-        lastMx_ = pt.x;
-        lastMy_ = pt.y;
+        const RECT nextRect{ x, y, x + w, y + h };
+        const bool rectChanged = (nextRect.left != lastRect_.left || nextRect.top != lastRect_.top ||
+                                  nextRect.right != lastRect_.right || nextRect.bottom != lastRect_.bottom);
+        lastRect_ = nextRect;
 
         if (!alreadyOpen) {
             EnsurePillWindow(x, y, w, h);
-        } else {
+        } else if (rectChanged || forceLayout) {
             SetWindowPos(pillHwnd_, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
-        }
-        if (pillHwnd_ && IsWindow(pillHwnd_)) {
             InvalidateRect(pillHwnd_, nullptr, FALSE);
         }
     }
@@ -374,9 +378,12 @@ private:
     bool excludeFromCapture_ = false;
     CapsLockPos pos_ = CapsLockPos::BottomCenter;
     UINT dpi_ = 96;
+    UINT cachedMeasureDpi_ = 0;
+    std::wstring cachedMeasureText_;
+    int cachedPillW_ = 138;
+    int cachedPillH_ = 32;
     HMONITOR lastMon_ = nullptr;
-    int lastMx_ = -999999;
-    int lastMy_ = -999999;
+    RECT lastRect_{};
 };
 
 } // namespace fc

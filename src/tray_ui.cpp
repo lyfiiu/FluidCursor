@@ -1,3 +1,4 @@
+#include "fluent_menu.h"
 #include "localization.h"
 #include "tray_ui.h"
 
@@ -248,9 +249,6 @@ void TrayUI::ShowContextMenu(
     bool uiAccessActive,
     const std::function<void(bool)>& onMenuOpenState) {
 
-    HMENU menu = CreatePopupMenu();
-    if (!menu) return;
-
     auto narrowToWide = [](const std::string& s) {
         if (s.empty()) return std::wstring{};
         int len = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
@@ -259,175 +257,135 @@ void TrayUI::ShowContextMenu(
         MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, out.data(), len);
         return out;
     };
-    auto withAccel = [&](const wchar_t* label, const std::string& hotkeySpec) {
-        std::wstring out(label);
+    auto hotkeyLabel = [&](const std::string& hotkeySpec) -> std::wstring {
         UINT m = 0, vk = 0;
         if (cfg.enableHotkeys && ConfigManager::ParseHotkeySpec(hotkeySpec, m, vk)) {
-            out += L"\t";
-            out += narrowToWide(hotkeySpec);
+            return narrowToWide(hotkeySpec);
         }
-        return out;
+        return {};
     };
 
-    const std::wstring openLbl = withAccel(fc::i18n::Tr(L"Open Settings..."), cfg.settingsHotkey);
-    const std::wstring toggleLbl = withAccel(fc::i18n::Tr(L"Dynamic cursor effects"), cfg.toggleHotkey);
-    AppendMenuW(menu, MF_STRING, CMD_OPEN_SETTINGS, openLbl.c_str());
-    SetMenuDefaultItem(menu, CMD_OPEN_SETTINGS, FALSE);
-    AppendMenuW(menu, MF_STRING | (enabled ? MF_CHECKED : 0),
-                CMD_TOGGLE_ENABLE, toggleLbl.c_str());
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    std::vector<FluentMenuItem> items;
+    items.push_back(FluentMenuItem::Action(
+        CMD_OPEN_SETTINGS, fc::i18n::Tr(L"Open Settings..."), false, true, hotkeyLabel(cfg.settingsHotkey), true));
+    items.push_back(FluentMenuItem::Action(
+        CMD_TOGGLE_ENABLE, fc::i18n::Tr(L"Dynamic cursor effects"), enabled, true, hotkeyLabel(cfg.toggleHotkey)));
+    items.push_back(FluentMenuItem::Separator());
 
-    const ThemePreset activePreset = cfg.DetectMatchingPreset();
-    HMENU themeMenu = CreatePopupMenu();
-    AppendMenuW(themeMenu, MF_STRING | (activePreset == ThemePreset::Skydive ? MF_CHECKED : 0),
-                CMD_PRESET_SKYDIVE, fc::i18n::Tr(L"Ice Blue (full effects)"));
-    AppendMenuW(themeMenu, MF_STRING | (activePreset == ThemePreset::Mist ? MF_CHECKED : 0),
-                CMD_PRESET_MIST, fc::i18n::Tr(L"Minimal Silver (clean comet)"));
-    AppendMenuW(themeMenu, MF_STRING | (activePreset == ThemePreset::Pure ? MF_CHECKED : 0),
-                CMD_PRESET_PURE, fc::i18n::Tr(L"Neon Fluid (iridescent paper plane)"));
-    AppendMenuW(themeMenu, MF_STRING | (activePreset == ThemePreset::Obsidian ? MF_CHECKED : 0),
-                CMD_PRESET_OBSIDIAN, fc::i18n::Tr(L"Obsidian Contrast (light office)"));
-    AppendMenuW(themeMenu, MF_STRING | (activePreset == ThemePreset::Invert ? MF_CHECKED : 0),
-                CMD_PRESET_INVERT, fc::i18n::Tr(L"Adaptive Invert (universal)"));
-    AppendMenuW(themeMenu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(themeMenu, MF_STRING | (activePreset == ThemePreset::Custom ? MF_CHECKED : 0),
-                CMD_PRESET_CUSTOM, cfg.FormatActivePresetLabel().c_str());
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(themeMenu), fc::i18n::Tr(L"Visual presets"));
+    // User-saved presets (built-in presets removed per user request)
+    if (!cfg.userPresets.empty()) {
+        std::vector<FluentMenuItem> presetItems;
+        const int activeUserIdx = cfg.FindMatchingUserPreset();
+        const size_t lim = std::min<size_t>(cfg.userPresets.size(), 20);
+        for (size_t i = 0; i < lim; ++i) {
+            std::wstring nm = narrowToWide(cfg.userPresets[i].name);
+            if (nm.empty()) nm = std::wstring(fc::i18n::Tr(L"My preset")) + L" " + std::to_wstring(i + 1);
+            presetItems.push_back(FluentMenuItem::Action(
+                static_cast<UINT>(CMD_USER_PRESET_BASE + i), nm, activeUserIdx == static_cast<int>(i)));
+        }
+        items.push_back(FluentMenuItem::Submenu(fc::i18n::Tr(L"My presets"), std::move(presetItems)));
+    }
 
-    HMENU styleMenu = CreatePopupMenu();
-    AppendMenuW(styleMenu, MF_STRING | (cfg.cursorStyle == CursorStyle::Skydive ? MF_CHECKED : 0),
-                CMD_STYLE_SKYDIVE, fc::i18n::Tr(L"Skydive Rounded Arrow"));
-    AppendMenuW(styleMenu, MF_STRING | (cfg.cursorStyle == CursorStyle::Classic ? MF_CHECKED : 0),
-                CMD_STYLE_CLASSIC, fc::i18n::Tr(L"Classic Arrow"));
-    AppendMenuW(styleMenu, MF_STRING | (cfg.cursorStyle == CursorStyle::Osu ? MF_CHECKED : 0),
-                CMD_STYLE_OSU, fc::i18n::Tr(L"osu! Ring"));
-    AppendMenuW(styleMenu, MF_STRING | (cfg.cursorStyle == CursorStyle::Dot ? MF_CHECKED : 0),
-                CMD_STYLE_DOT, fc::i18n::Tr(L"Minimal Dot"));
-    AppendMenuW(styleMenu, MF_STRING | (cfg.cursorStyle == CursorStyle::PaperPlane ? MF_CHECKED : 0),
-                CMD_STYLE_PAPERPLANE, fc::i18n::Tr(L"Paper Plane"));
-    AppendMenuW(styleMenu, MF_STRING | (cfg.cursorStyle == CursorStyle::Lightning ? MF_CHECKED : 0),
-                CMD_STYLE_LIGHTNING, fc::i18n::Tr(L"Lightning Bolt"));
-    AppendMenuW(styleMenu, MF_STRING | (cfg.cursorStyle == CursorStyle::Native ? MF_CHECKED : 0),
-                CMD_STYLE_NATIVE, fc::i18n::Tr(L"Native Cursor"));
-    AppendMenuW(styleMenu, MF_STRING | (cfg.cursorStyle == CursorStyle::CustomSkin ? MF_CHECKED : 0),
-                CMD_STYLE_CUSTOMSKIN, fc::i18n::Tr(L"Custom Skin"));
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(styleMenu), fc::i18n::Tr(L"Pointer style"));
+    items.push_back(FluentMenuItem::Submenu(fc::i18n::Tr(L"Pointer style"), {
+        FluentMenuItem::Action(CMD_STYLE_SKYDIVE, fc::i18n::Tr(L"Skydive Rounded Arrow"), cfg.cursorStyle == CursorStyle::Skydive),
+        FluentMenuItem::Action(CMD_STYLE_CLASSIC, fc::i18n::Tr(L"Classic Arrow"), cfg.cursorStyle == CursorStyle::Classic),
+        FluentMenuItem::Action(CMD_STYLE_OSU, fc::i18n::Tr(L"osu! Ring"), cfg.cursorStyle == CursorStyle::Osu),
+        FluentMenuItem::Action(CMD_STYLE_DOT, fc::i18n::Tr(L"Minimal Dot"), cfg.cursorStyle == CursorStyle::Dot),
+        FluentMenuItem::Action(CMD_STYLE_PAPERPLANE, fc::i18n::Tr(L"Paper Plane"), cfg.cursorStyle == CursorStyle::PaperPlane),
+        FluentMenuItem::Action(CMD_STYLE_LIGHTNING, fc::i18n::Tr(L"Lightning Bolt"), cfg.cursorStyle == CursorStyle::Lightning),
+        FluentMenuItem::Action(CMD_STYLE_NATIVE, fc::i18n::Tr(L"Native Cursor"), cfg.cursorStyle == CursorStyle::Native),
+        FluentMenuItem::Action(CMD_STYLE_CUSTOMSKIN, fc::i18n::Tr(L"Custom Skin"), cfg.cursorStyle == CursorStyle::CustomSkin),
+    }));
 
-    const UINT trailSubFlag = cfg.enableTrail ? 0u : MF_GRAYED;
-    HMENU trailMenu = CreatePopupMenu();
-    AppendMenuW(trailMenu, MF_STRING | trailSubFlag | (cfg.trailStyle == TrailStyle::Comet ? MF_CHECKED : 0),
-                CMD_TRAIL_COMET, fc::i18n::Tr(L"Liquid Comet (default)"));
-    AppendMenuW(trailMenu, MF_STRING | trailSubFlag | (cfg.trailStyle == TrailStyle::Neon ? MF_CHECKED : 0),
-                CMD_TRAIL_NEON, fc::i18n::Tr(L"Neon Ribbon"));
-    AppendMenuW(trailMenu, MF_STRING | trailSubFlag | (cfg.trailStyle == TrailStyle::Beads ? MF_CHECKED : 0),
-                CMD_TRAIL_BEADS, fc::i18n::Tr(L"osu! Bead Trail"));
-    AppendMenuW(trailMenu, MF_STRING | trailSubFlag | (cfg.trailStyle == TrailStyle::Minimal ? MF_CHECKED : 0),
-                CMD_TRAIL_MINIMAL, fc::i18n::Tr(L"Fine Line"));
-    AppendMenuW(trailMenu, MF_STRING | trailSubFlag | (cfg.trailStyle == TrailStyle::Fluid ? MF_CHECKED : 0),
-                CMD_TRAIL_FLUID, fc::i18n::Tr(L"Iridescent Fluid"));
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(trailMenu), fc::i18n::Tr(L"Trail style"));
+    items.push_back(FluentMenuItem::Submenu(fc::i18n::Tr(L"Trail style"), {
+        FluentMenuItem::Action(CMD_TRAIL_COMET, fc::i18n::Tr(L"Liquid Comet (default)"), cfg.trailStyle == TrailStyle::Comet, cfg.enableTrail),
+        FluentMenuItem::Action(CMD_TRAIL_NEON, fc::i18n::Tr(L"Neon Ribbon"), cfg.trailStyle == TrailStyle::Neon, cfg.enableTrail),
+        FluentMenuItem::Action(CMD_TRAIL_BEADS, fc::i18n::Tr(L"osu! Bead Trail"), cfg.trailStyle == TrailStyle::Beads, cfg.enableTrail),
+        FluentMenuItem::Action(CMD_TRAIL_MINIMAL, fc::i18n::Tr(L"Fine Line"), cfg.trailStyle == TrailStyle::Minimal, cfg.enableTrail),
+        FluentMenuItem::Action(CMD_TRAIL_FLUID, fc::i18n::Tr(L"Iridescent Fluid"), cfg.trailStyle == TrailStyle::Fluid, cfg.enableTrail),
+    }));
 
-    const UINT morphSubFlag = cfg.enableMorph ? 0u : MF_GRAYED;
-    HMENU morphMenu = CreatePopupMenu();
-    AppendMenuW(morphMenu, MF_STRING | morphSubFlag | (cfg.morphAnimation == MorphAnimStyle::Grow ? MF_CHECKED : 0),
-                CMD_MORPH_GROW, fc::i18n::Tr(L"Stretch (keep orientation, default)"));
-    AppendMenuW(morphMenu, MF_STRING | morphSubFlag | (cfg.morphAnimation == MorphAnimStyle::Spin ? MF_CHECKED : 0),
-                CMD_MORPH_SPIN, fc::i18n::Tr(L"Arc Return (classic spin)"));
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(morphMenu), fc::i18n::Tr(L"Morph animation"));
+    items.push_back(FluentMenuItem::Submenu(fc::i18n::Tr(L"Morph animation"), {
+        FluentMenuItem::Action(CMD_MORPH_GROW, fc::i18n::Tr(L"Stretch (keep orientation, default)"), cfg.morphAnimation == MorphAnimStyle::Grow, cfg.enableMorph),
+        FluentMenuItem::Action(CMD_MORPH_SPIN, fc::i18n::Tr(L"Arc Return (classic spin)"), cfg.morphAnimation == MorphAnimStyle::Spin, cfg.enableMorph),
+    }));
 
-    HMENU hideMenu = CreatePopupMenu();
-    bool ahOff = (cfg.autoHideDelaySec < 0.5f);
-    bool ah2   = (cfg.autoHideDelaySec >= 0.5f && cfg.autoHideDelaySec < 3.5f);
-    bool ah5   = (cfg.autoHideDelaySec >= 3.5f && cfg.autoHideDelaySec < 7.5f);
-    bool ah10  = (cfg.autoHideDelaySec >= 7.5f);
-    AppendMenuW(hideMenu, MF_STRING | (ahOff ? MF_CHECKED : 0), CMD_AUTOHIDE_OFF, fc::i18n::Tr(L"Off (always visible)"));
-    AppendMenuW(hideMenu, MF_STRING | (ah2 ? MF_CHECKED : 0),   CMD_AUTOHIDE_2S,  fc::i18n::Tr(L"Fade after 2 seconds"));
-    AppendMenuW(hideMenu, MF_STRING | (ah5 ? MF_CHECKED : 0),   CMD_AUTOHIDE_5S,  fc::i18n::Tr(L"Fade after 5 seconds"));
-    AppendMenuW(hideMenu, MF_STRING | (ah10 ? MF_CHECKED : 0),  CMD_AUTOHIDE_10S, fc::i18n::Tr(L"Fade after 10 seconds"));
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(hideMenu), fc::i18n::Tr(L"Idle auto-hide"));
+    const bool ahOff = (cfg.autoHideDelaySec < 0.5f);
+    const bool ah2   = (cfg.autoHideDelaySec >= 0.5f && cfg.autoHideDelaySec < 3.5f);
+    const bool ah5   = (cfg.autoHideDelaySec >= 3.5f && cfg.autoHideDelaySec < 7.5f);
+    const bool ah10  = (cfg.autoHideDelaySec >= 7.5f);
+    items.push_back(FluentMenuItem::Submenu(fc::i18n::Tr(L"Idle auto-hide"), {
+        FluentMenuItem::Action(CMD_AUTOHIDE_OFF, fc::i18n::Tr(L"Off (always visible)"), ahOff),
+        FluentMenuItem::Action(CMD_AUTOHIDE_2S,  fc::i18n::Tr(L"Fade after 2 seconds"), ah2),
+        FluentMenuItem::Action(CMD_AUTOHIDE_5S,  fc::i18n::Tr(L"Fade after 5 seconds"), ah5),
+        FluentMenuItem::Action(CMD_AUTOHIDE_10S, fc::i18n::Tr(L"Fade after 10 seconds"), ah10),
+    }));
 
-    HMENU fxMenu = CreatePopupMenu();
-    AppendMenuW(fxMenu, MF_STRING | trailSubFlag | (cfg.speedColors ? MF_CHECKED : 0),
-                CMD_TOGGLE_SPEED_COLORS, fc::i18n::Tr(L"Speed colors"));
-    AppendMenuW(fxMenu, MF_STRING | trailSubFlag | (cfg.slashEffect ? MF_CHECKED : 0),
-                CMD_TOGGLE_SLASH_EFFECT, fc::i18n::Tr(L"Speed slash"));
-    AppendMenuW(fxMenu, MF_STRING | trailSubFlag | (cfg.sparkParticles ? MF_CHECKED : 0),
-                CMD_TOGGLE_SPARKS, fc::i18n::Tr(L"Spark particles"));
-    AppendMenuW(fxMenu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(fxMenu, MF_STRING | (cfg.enableTrail ? MF_CHECKED : 0),
-                CMD_TOGGLE_ENABLE_TRAIL, fc::i18n::Tr(L"Enable fluid trail"));
-    AppendMenuW(fxMenu, MF_STRING | (cfg.enableMorph ? MF_CHECKED : 0),
-                CMD_TOGGLE_ENABLE_MORPH, fc::i18n::Tr(L"Enable move morph"));
     const wchar_t* invLabel = (cfg.invertMode == InvertMode::BW)
         ? fc::i18n::Tr(L"B&W invert")
         : (cfg.invertMode == InvertMode::Color ? fc::i18n::Tr(L"Color invert") : fc::i18n::Tr(L"Real-time invert"));
-    AppendMenuW(fxMenu, MF_STRING | (cfg.invertMode != InvertMode::Off ? MF_CHECKED : 0),
-                CMD_TOGGLE_REAL_INVERT, invLabel);
-    AppendMenuW(fxMenu, MF_STRING | (cfg.rainbowCursor ? MF_CHECKED : 0),
-                CMD_TOGGLE_RAINBOW_CURSOR, fc::i18n::Tr(L"Rainbow pointer"));
-    AppendMenuW(fxMenu, MF_STRING | (cfg.breathingEffect ? MF_CHECKED : 0),
-                CMD_TOGGLE_BREATHING, fc::i18n::Tr(L"Breathing glow"));
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(fxMenu), fc::i18n::Tr(L"Speed effects"));
+    items.push_back(FluentMenuItem::Submenu(fc::i18n::Tr(L"Speed effects"), {
+        FluentMenuItem::Action(CMD_TOGGLE_SPEED_COLORS, fc::i18n::Tr(L"Speed colors"), cfg.speedColors, cfg.enableTrail),
+        FluentMenuItem::Action(CMD_TOGGLE_SLASH_EFFECT, fc::i18n::Tr(L"Speed slash"), cfg.slashEffect, cfg.enableTrail),
+        FluentMenuItem::Action(CMD_TOGGLE_SPARKS, fc::i18n::Tr(L"Spark particles"), cfg.sparkParticles, cfg.enableTrail),
+        FluentMenuItem::Separator(),
+        FluentMenuItem::Action(CMD_TOGGLE_ENABLE_TRAIL, fc::i18n::Tr(L"Enable fluid trail"), cfg.enableTrail),
+        FluentMenuItem::Action(CMD_TOGGLE_ENABLE_MORPH, fc::i18n::Tr(L"Enable move morph"), cfg.enableMorph),
+        FluentMenuItem::Action(CMD_TOGGLE_REAL_INVERT, invLabel, cfg.invertMode != InvertMode::Off),
+        FluentMenuItem::Action(CMD_TOGGLE_RAINBOW_CURSOR, fc::i18n::Tr(L"Rainbow pointer"), cfg.rainbowCursor),
+        FluentMenuItem::Action(CMD_TOGGLE_BREATHING, fc::i18n::Tr(L"Breathing glow"), cfg.breathingEffect),
+    }));
 
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    items.push_back(FluentMenuItem::Separator());
+    items.push_back(FluentMenuItem::Action(CMD_TOGGLE_HARDWARE_CURSOR, fc::i18n::Tr(L"Hardware pointer (trail only)"), cfg.hardwareCursorMode));
+    items.push_back(FluentMenuItem::Action(CMD_TOGGLE_AUTO_REMOTE_HW, fc::i18n::Tr(L"Auto hardware cursor (Parsec/RDP)"), cfg.autoHardwareCursorInRemote));
+    items.push_back(FluentMenuItem::Action(CMD_TOGGLE_PHYSICS_BLUR, fc::i18n::Tr(L"Physical motion blur (per frame movement)"),
+                                           cfg.physicsMotionBlur, cfg.enableTrail || cfg.enableMorph));
+    items.push_back(FluentMenuItem::Action(CMD_TOGGLE_SHAKE_LOCATE, fc::i18n::Tr(L"Shake to locate"), cfg.shakeToLocate));
+    items.push_back(FluentMenuItem::Action(CMD_TOGGLE_CAPSLOCK_OSD, fc::i18n::Tr(L"CapsLock indicator"), cfg.capsLockIndicator));
+    items.push_back(FluentMenuItem::Action(CMD_TOGGLE_EXCLUDE_CAPTURE, fc::i18n::Tr(L"Hide pointer in screenshots"), cfg.excludeFromCapture));
+    items.push_back(FluentMenuItem::Action(CMD_TOGGLE_CLICK_PULSE, fc::i18n::Tr(L"Click glow feedback"), cfg.clickPulse));
+    items.push_back(FluentMenuItem::Action(CMD_TOGGLE_FULLSCREEN, fc::i18n::Tr(L"Pause in fullscreen (except browsers)"), cfg.pauseInFullscreen));
+    items.push_back(FluentMenuItem::Action(CMD_TOGGLE_HOTKEYS, fc::i18n::Tr(L"Enable global hotkeys"), cfg.enableHotkeys));
+    items.push_back(FluentMenuItem::Separator());
 
-    AppendMenuW(menu, MF_STRING | (cfg.hardwareCursorMode ? MF_CHECKED : 0),
-                CMD_TOGGLE_HARDWARE_CURSOR, fc::i18n::Tr(L"Hardware pointer (trail only)"));
-    AppendMenuW(menu, MF_STRING | (cfg.autoHardwareCursorInRemote ? MF_CHECKED : 0),
-                CMD_TOGGLE_AUTO_REMOTE_HW, fc::i18n::Tr(L"Auto hardware cursor (Parsec/RDP)"));
-    AppendMenuW(menu, MF_STRING | (cfg.enableTrail || cfg.enableMorph ? 0 : MF_GRAYED) | (cfg.physicsMotionBlur ? MF_CHECKED : 0),
-                CMD_TOGGLE_PHYSICS_BLUR, fc::i18n::Tr(L"Physical motion blur (per frame movement)"));
-    AppendMenuW(menu, MF_STRING | (cfg.shakeToLocate ? MF_CHECKED : 0),
-                CMD_TOGGLE_SHAKE_LOCATE, fc::i18n::Tr(L"Shake to locate"));
-    AppendMenuW(menu, MF_STRING | (cfg.capsLockIndicator ? MF_CHECKED : 0),
-                CMD_TOGGLE_CAPSLOCK_OSD, fc::i18n::Tr(L"CapsLock indicator"));
-    AppendMenuW(menu, MF_STRING | (cfg.excludeFromCapture ? MF_CHECKED : 0),
-                CMD_TOGGLE_EXCLUDE_CAPTURE, fc::i18n::Tr(L"Hide pointer in screenshots"));
-    AppendMenuW(menu, MF_STRING | (cfg.clickPulse ? MF_CHECKED : 0),
-                CMD_TOGGLE_CLICK_PULSE, fc::i18n::Tr(L"Click glow feedback"));
-    AppendMenuW(menu, MF_STRING | (cfg.pauseInFullscreen ? MF_CHECKED : 0),
-                CMD_TOGGLE_FULLSCREEN, fc::i18n::Tr(L"Pause in fullscreen (except browsers)"));
-    AppendMenuW(menu, MF_STRING | (cfg.enableHotkeys ? MF_CHECKED : 0),
-                CMD_TOGGLE_HOTKEYS, fc::i18n::Tr(L"Enable global hotkeys"));
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-
-    AppendMenuW(menu, MF_STRING | (uiAccessActive ? MF_CHECKED : 0),
-                CMD_INSTALL_UIACCESS,
-                uiAccessActive ? fc::i18n::Tr(L"System UI overlay enabled (click to uninstall)...") : fc::i18n::Tr(L"Enable system UI overlay (Start/controls/IME)..."));
-    AppendMenuW(menu, MF_STRING | (cfg.hideTrayIcon ? MF_CHECKED : 0),
-                CMD_TOGGLE_HIDE_TRAY, fc::i18n::Tr(L"Hide tray icon (run exe to open settings)"));
-    AppendMenuW(menu, MF_STRING, CMD_OPEN_CONFIG, fc::i18n::Tr(L"Edit config.json..."));
-    AppendMenuW(menu, MF_STRING | (IsAutoStartEnabled() ? MF_CHECKED : 0),
-                CMD_TOGGLE_AUTOSTART, fc::i18n::Tr(L"Start with Windows"));
+    items.push_back(FluentMenuItem::Action(
+        CMD_INSTALL_UIACCESS,
+        uiAccessActive ? fc::i18n::Tr(L"System UI overlay enabled (click to uninstall)...")
+                       : fc::i18n::Tr(L"Enable system UI overlay (Start/controls/IME)..."),
+        uiAccessActive));
+    items.push_back(FluentMenuItem::Action(CMD_TOGGLE_HIDE_TRAY, fc::i18n::Tr(L"Hide tray icon (run exe to open settings)"), cfg.hideTrayIcon));
+    items.push_back(FluentMenuItem::Action(CMD_OPEN_CONFIG, fc::i18n::Tr(L"Edit config.json...")));
+    items.push_back(FluentMenuItem::Action(CMD_TOGGLE_AUTOSTART, fc::i18n::Tr(L"Start with Windows"), IsAutoStartEnabled()));
     std::wstring updLabel = std::wstring(fc::i18n::Tr(L"Check updates (v")) + kAppVersionW + L")...";
     switch (updateState) {
     case UpdateState::Checking:
-        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, fc::i18n::Tr(L"Checking for updates..."));
+        items.push_back(FluentMenuItem::Action(0, fc::i18n::Tr(L"Checking for updates..."), false, false));
         break;
     case UpdateState::Downloading:
-        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, fc::i18n::Tr(L"Downloading update..."));
+        items.push_back(FluentMenuItem::Action(0, fc::i18n::Tr(L"Downloading update..."), false, false));
         break;
     case UpdateState::Ready:
-        AppendMenuW(menu, MF_STRING, CMD_UPDATE_RESTART, fc::i18n::Tr(L"Update and restart"));
+        items.push_back(FluentMenuItem::Action(CMD_UPDATE_RESTART, fc::i18n::Tr(L"Update and restart")));
         break;
     default:
-        AppendMenuW(menu, MF_STRING, CMD_CHECK_UPDATES, updLabel.c_str());
+        items.push_back(FluentMenuItem::Action(CMD_CHECK_UPDATES, updLabel));
         break;
     }
-    AppendMenuW(menu, MF_STRING, CMD_RESTORE_CURSOR, fc::i18n::Tr(L"Restore cursors"));
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, CMD_EXIT, fc::i18n::Tr(L"Exit and restore native cursor"));
+    items.push_back(FluentMenuItem::Action(CMD_RESTORE_CURSOR, fc::i18n::Tr(L"Restore cursors")));
+    items.push_back(FluentMenuItem::Separator());
+    items.push_back(FluentMenuItem::Action(CMD_EXIT, fc::i18n::Tr(L"Exit and restore native cursor"), false, true, {}, false, true));
 
     POINT pt{};
     GetCursorPos(&pt);
 
     if (onMenuOpenState) onMenuOpenState(true);
-    SetForegroundWindow(hostHwnd);
-    TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, 0, hostHwnd, nullptr);
-    PostMessageW(hostHwnd, WM_NULL, 0, 0);
+    const UINT cmd = TrackFluentPopupMenu(hostHwnd, items, pt, true, 236);
     if (onMenuOpenState) onMenuOpenState(false);
 
-    DestroyMenu(menu);
+    if (cmd != 0) {
+        PostMessageW(hostHwnd, WM_COMMAND, MAKEWPARAM(cmd, 0), 0);
+    }
 }
 
 bool TrayUI::IsAutoStartEnabled() {

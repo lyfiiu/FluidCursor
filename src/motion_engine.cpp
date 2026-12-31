@@ -104,7 +104,9 @@ void MotionEngine::Reset(float x, float y, double nowSec, float dpiScale, Cursor
     shakeRunDipX_ = 0.0f;
     shakeRunDipY_ = 0.0f;
     shakeBoostUntilSec_ = -10.0;
+    lastShakePulseSec_ = -10.0;
     shakeScale_ = 1.0f;
+    shakeScaleVel_ = 0.0f;
     prevShape_ = shape;
     currShape_ = shape;
     shapeBlendRaw_ = 1.0f;
@@ -233,6 +235,34 @@ void MotionEngine::BuildSmoothTrail(
         return;
     }
 
+    // Corner-preserving micro-fairing pass: removes 1-2px raw integer pixel staircase jitter
+    // along curves so centripetal Catmull-Rom sweeps look effortlessly fluid while keeping
+    // exact head/tail endpoints and sharp deliberate corners intact.
+    if (pts.size() >= 4) {
+        auto& smoothed = trailDenseBuf_;
+        smoothed.resize(pts.size());
+        smoothed.front() = pts.front();
+        smoothed.back() = pts.back();
+        for (size_t i = 1; i + 1 < pts.size(); ++i) {
+            const float ax = pts[i].x - pts[i - 1].x;
+            const float ay = pts[i].y - pts[i - 1].y;
+            const float bx = pts[i + 1].x - pts[i].x;
+            const float by = pts[i + 1].y - pts[i].y;
+            const float la = FastLen(ax, ay);
+            const float lb = FastLen(bx, by);
+            float w = 0.22f;
+            if (la > 1e-3f && lb > 1e-3f) {
+                const float cosTurn = std::clamp((ax * bx + ay * by) / (la * lb), -1.0f, 1.0f);
+                // Smooth gentle curves & micro-staircases fully; preserve sharp V reversals
+                w = 0.06f + 0.18f * SmoothStep(-0.35f, 0.75f, cosTurn);
+            }
+            smoothed[i].x = pts[i].x * (1.0f - 2.0f * w) + (pts[i - 1].x + pts[i + 1].x) * w;
+            smoothed[i].y = pts[i].y * (1.0f - 2.0f * w) + (pts[i - 1].y + pts[i + 1].y) * w;
+            smoothed[i].u = pts[i].u;
+        }
+        pts.assign(smoothed.begin(), smoothed.end());
+    }
+
     // Build ultra-smooth centripetal Catmull-Rom polyline (zero cusps, zero corner segmentation!)
     auto& dense = trailDenseBuf_;
     dense.clear();
@@ -253,7 +283,7 @@ void MotionEngine::BuildSmoothTrail(
             : Pt2{ 2.0f * p2.x - p1.x, 2.0f * p2.y - p1.y };
 
         float segLen = FastLen(p2.x - p1.x, p2.y - p1.y);
-        int subs = std::clamp(static_cast<int>(std::ceil(segLen / (3.8f * dpiScale))), 1, 16);
+        int subs = std::clamp(static_cast<int>(std::ceil(segLen / (2.6f * dpiScale))), 1, 20);
 
         for (int s = 1; s <= subs; ++s) {
             float t = static_cast<float>(s) / static_cast<float>(subs);
@@ -286,12 +316,12 @@ void MotionEngine::BuildSmoothTrail(
     }
 
     const size_t nodeBudget = static_cast<size_t>(std::clamp(cfg.maxTrailNodes, 12, static_cast<int>(kMaxShaderTrailPoints)));
-    float baseSpacing = 9.0f;
+    float baseSpacing = 6.5f;
     if (cfg.trailStyle == TrailStyle::Beads) {
         baseSpacing = 14.0f;
     } else if (nodeBudget > 36) {
         // Higher user node budgets pack finer micro-segments along fast curves to eliminate any visible polygon edges
-        baseSpacing = std::clamp(9.0f * (36.0f / static_cast<float>(nodeBudget)), 3.2f, 9.0f);
+        baseSpacing = std::clamp(6.5f * (36.0f / static_cast<float>(nodeBudget)), 2.6f, 6.5f);
     }
     const float spacing = baseSpacing * dpiScale;
 
@@ -484,12 +514,12 @@ void MotionEngine::StepInto(
     float frameDispPx = FastLen(frameDx, frameDy);
     float frameDispDip = frameDispPx / std::max(dpiScale, 0.5f);
 
-    // Shake-to-locate detector (macOS-style intentional rapid back-and-forth enlargement)
+    // Shake-to-locate detector (snappy macOS-style spring enlargement with subtle heartbeat pulse)
     if (cfg.shakeToLocate) {
         const bool recentClick = buttonDown_ || ((nowSec - clickPulseStartSec_) < 0.26);
         const float dxDip = frameDx / std::max(dpiScale, 0.5f);
         const float dyDip = frameDy / std::max(dpiScale, 0.5f);
-        constexpr float kStrokeMinDip = 44.0f;
+        constexpr float kStrokeMinDip = 36.0f;
         constexpr double kShakeWindowSec = 0.42;
 
         bool addedReversal = false;
@@ -518,20 +548,46 @@ void MotionEngine::StepInto(
         while (!shakeReversals_.empty() && (nowSec - shakeReversals_.front().t) > kShakeWindowSec) {
             shakeReversals_.pop_front();
         }
-        if (addedReversal && shakeReversals_.size() >= 5) {
+        const float maxScale = std::clamp(cfg.shakeMaxScale, 1.5f, 4.5f);
+        if (addedReversal && shakeReversals_.size() >= 4) {
             float totalDip = 0.0f;
             for (const auto& ev : shakeReversals_) totalDip += ev.distDip;
-            if (totalDip >= 460.0f) {
-                shakeBoostUntilSec_ = nowSec + 0.90;
+            if (totalDip >= 360.0f) {
+                const bool alreadyActive = (nowSec < shakeBoostUntilSec_);
+                shakeBoostUntilSec_ = nowSec + 0.72;
+                // Add a crisp macOS-style elastic heartbeat impulse when actively shaking
+                if (alreadyActive && (nowSec - lastShakePulseSec_) >= 0.085) {
+                    shakeScaleVel_ += (maxScale - 1.0f) * 3.8f;
+                    lastShakePulseSec_ = nowSec;
+                } else if (!alreadyActive) {
+                    lastShakePulseSec_ = nowSec;
+                }
             }
         }
 
         const bool shakeActive = (nowSec < shakeBoostUntilSec_);
-        const float targetShakeScale = shakeActive ? 2.45f : 1.0f;
-        const float shakeTau = shakeActive ? 0.065f : 0.135f;
-        shakeScale_ += (targetShakeScale - shakeScale_) * (1.0f - std::exp(-dt / shakeTau));
-        if (std::abs(shakeScale_ - targetShakeScale) < 0.004f) {
-            shakeScale_ = targetShakeScale;
+        // Subtle macOS-like living heartbeat throb while actively shaking, then crisp hold & snap back
+        float heartbeat = 0.0f;
+        if (shakeActive && (nowSec - lastShakePulseSec_) < 0.24) {
+            const float pulseAge = static_cast<float>(nowSec - lastShakePulseSec_);
+            heartbeat = std::sin(pulseAge * kTwoPi * 5.5f) * std::exp(-pulseAge * 9.5f) * (maxScale - 1.0f) * 0.14f;
+        }
+        const float targetShakeScale = shakeActive ? (maxScale + heartbeat) : 1.0f;
+        // Substepped spring: snappy ~80ms pop-up with natural macOS bounce, crisp ~140ms retract
+        const float kSpring = shakeActive ? 540.0f : 360.0f;
+        const float kDamp   = shakeActive ? 29.0f  : 32.0f;
+        float remShakeDt = dt;
+        while (remShakeDt > 0.0f) {
+            const float stepDt = std::min(remShakeDt, 0.008f);
+            const float force = (targetShakeScale - shakeScale_) * kSpring - shakeScaleVel_ * kDamp;
+            shakeScaleVel_ += force * stepDt;
+            shakeScale_ += shakeScaleVel_ * stepDt;
+            remShakeDt -= stepDt;
+        }
+        shakeScale_ = std::clamp(shakeScale_, 0.85f, maxScale * 1.28f);
+        if (!shakeActive && std::abs(shakeScale_ - 1.0f) < 0.004f && std::abs(shakeScaleVel_) < 0.01f) {
+            shakeScale_ = 1.0f;
+            shakeScaleVel_ = 0.0f;
         }
     } else {
         shakeReversals_.clear();
@@ -540,7 +596,9 @@ void MotionEngine::StepInto(
         shakeRunDipX_ = 0.0f;
         shakeRunDipY_ = 0.0f;
         shakeBoostUntilSec_ = -10.0;
+        lastShakePulseSec_ = -10.0;
         shakeScale_ = 1.0f;
+        shakeScaleVel_ = 0.0f;
     }
 
     float dispTau = (frameDispDip > smoothFrameDispDip_) ? 0.012f : 0.032f;
@@ -1003,7 +1061,7 @@ void MotionEngine::StepInto(
     bool shapeSettled = (shapeBlendRaw_ >= 1.0f);
     bool trailEmpty = snap.trail.empty();
     bool clickDone = (clickPulse == 0.0f && clickScale_ == 1.0f && !buttonDown_);
-    bool shakeSettled = (std::abs(shakeScale_ - 1.0f) < 0.004f && nowSec >= shakeBoostUntilSec_);
+    bool shakeSettled = (std::abs(shakeScale_ - 1.0f) < 0.004f && std::abs(shakeScaleVel_) < 0.01f && nowSec >= shakeBoostUntilSec_);
     snap.isIdle = !animatedShape &&
                   (idleSec > 0.08) &&
                   (morph_ == 0.0f) &&

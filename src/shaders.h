@@ -218,6 +218,76 @@ float sdGrabShape(float2 rel, float L, float grip)
     hand = max(hand, 0.008 - min(groove1, min(groove2, groove3)) - 0.125 * (1.0 - curl));
     return hand * L;
 }
+
+// 0g: CapsLock uppercase 'A' pointer (same slant frame & Grow/Spin morph physics as arrow pointer styles)
+float sdCapsACursor(float2 rel, float L, float rHead, float angle, float morph, float curveSpin, bool growMode)
+{
+    float ca = cos(angle);
+    float sa = sin(angle);
+    float2 fwd = float2(ca, sa);
+    float2 side = float2(-sa, ca);
+    float2 pLocal = float2(dot(rel, fwd), dot(rel, side));
+
+    float baseStroke = L * 0.068;
+    float baseLen    = L * 0.98;
+    float baseHalfW  = L * 0.375;
+    float midPulse   = sin(saturate(morph) * PI);
+    float targetHeadR = rHead * (1.0 - 0.12 * midPulse);
+
+    float rCorner, apexX, footX, footYPos, footYNeg, barVis;
+    if (growMode)
+    {
+        float grow    = 1.0 - saturate(morph);
+        float gTip    = smoothstep(0.04, 0.72, grow);
+        float gLen    = pow(smoothstep(0.02, 0.88, grow), 0.82);
+        float gWing   = pow(smoothstep(0.06, 0.90, grow), 0.92);
+        float gCorner = smoothstep(0.04, 0.68, grow);
+
+        rCorner  = lerp(targetHeadR, baseStroke, gCorner);
+        apexX    = lerp(0.0, -baseStroke, gTip);
+        footX    = lerp(0.0, -(baseLen - baseStroke), gLen);
+        footYPos = lerp(0.0, max(baseHalfW - baseStroke, 0.5), gWing);
+        footYNeg = footYPos;
+        barVis   = smoothstep(0.28, 0.92, grow);
+    }
+    else
+    {
+        float mWing   = smoothstep(0.06, 0.80, morph);
+        float mLen    = smoothstep(0.08, 0.88, morph);
+        float mCorner = smoothstep(0.18, 0.88, morph);
+        float mMerge  = smoothstep(0.32, 0.96, morph);
+
+        rCorner        = lerp(baseStroke, targetHeadR, mCorner);
+        float pivotX   = lerp(-L * 0.42, 0.0, mMerge);
+        apexX          = lerp(-baseStroke, pivotX, mLen);
+        footX          = lerp(-(baseLen - baseStroke), pivotX, mLen);
+        float wScale   = 1.0 - pow(mWing, 0.85);
+        float asym     = clamp(curveSpin, -1.0, 1.0) * midPulse * 0.16;
+        float baseFY   = max(baseHalfW - baseStroke, 0.5) * wScale;
+        footYPos       = max(baseFY * (1.0 + asym), 0.0);
+        footYNeg       = max(baseFY * (1.0 - asym), 0.0);
+        barVis         = 1.0 - smoothstep(0.04, 0.52, morph);
+    }
+
+    float2 apexPt  = float2(apexX, 0.0);
+    float2 footLPt = float2(footX, -footYNeg);
+    float2 footRPt = float2(footX,  footYPos);
+    float joinK    = 0.020 * L * barVis;
+    float dL       = sdSegment(pLocal, apexPt, footLPt) - rCorner;
+    float dR       = sdSegment(pLocal, apexPt, footRPt) - rCorner;
+    float dOut     = smin(dL, dR, joinK);
+    if (barVis > 0.01)
+    {
+        float barFrac  = lerp(0.12, 0.67, barVis);
+        float barX     = lerp(apexX, footX, barFrac);
+        float2 barLPt  = float2(barX, -footYNeg * barFrac);
+        float2 barRPt  = float2(barX,  footYPos * barFrac);
+        float barRad   = lerp(rCorner * 0.55, baseStroke * 0.88, barVis);
+        float dBar     = sdSegment(pLocal, barLPt, barRPt) - barRad;
+        dOut           = smin(dOut, dBar, joinK);
+    }
+    return dOut;
+}
 )HLSL";
 
 inline constexpr const char* kFluidCursorHLSL_Part2 = R"HLSL(
@@ -236,6 +306,8 @@ float sdSkydiveDart(float2 rel, float L, float rHead, float angle, float morph, 
 
     float baseTipR = L * 0.100;
     float baseW    = L * 0.435;
+    float restAlign = 1.0 - smoothstep(0.05, 0.50, morph);
+    pLocal = float2(pLocal.x + 0.05 * baseTipR * restAlign, pLocal.y + 0.48 * baseTipR * restAlign);
     float midPulse = sin(saturate(morph) * PI);
     float targetHeadR = rHead * (1.0 - 0.12 * midPulse);
 
@@ -304,6 +376,8 @@ float sdClassicArrow(float2 rel, float L, float rHead, float angle, float morph,
     float baseTipR = L * 0.055;
     float headLen  = L * 0.82;
     float baseW    = L * 0.385;
+    float restAlign = 1.0 - smoothstep(0.05, 0.50, morph);
+    pLocal = float2(pLocal.x + 0.05 * baseTipR * restAlign, pLocal.y + 0.48 * baseTipR * restAlign);
     float midPulse = sin(saturate(morph) * PI);
     float targetHeadR = rHead * (1.0 - 0.12 * midPulse);
 
@@ -564,6 +638,7 @@ float sdArrowShape(float2 rel, float L, float rHead, float angle, float morph, f
     case 3:  return sdDotCursor(rel, L, rHead, angle, morph, growMode);
     case 4:  return sdPaperPlane(rel, L, rHead, angle, morph, curveSpin, growMode);
     case 5:  return sdLightningBolt(rel, L, rHead, angle, morph, curveSpin, growMode);
+    case 8:  return sdCapsACursor(rel, L, rHead, angle, morph, curveSpin, growMode);
     default: return sdSkydiveDart(rel, L, rHead, angle, morph, curveSpin, growMode);
     }
 }
@@ -866,10 +941,22 @@ float EvalArrowBadgeSDF(int shapeId, float2 rel, float L, float morph, int curso
     [branch]
     if (shapeId == SHAPE_COPY)
     {
-        // Crisp rounded '+' copy badge
-        float dH = sdSegment(q, float2(-0.145 * L, 0.0), float2(0.145 * L, 0.0)) - 0.048 * L;
-        float dV = sdSegment(q, float2(0.0, -0.145 * L), float2(0.0, 0.145 * L)) - 0.048 * L;
-        return smin(dH, dV, 0.024 * L) * badgeVis;
+        // Framed drag-copy badge below-right of the arrow (#95): subtle offset drag-item
+        // square behind a crisp outlined [+] box matching Windows OLE drag-copy proportions.
+        float2 copyCenter = (cursorStyle == 2 || cursorStyle == 3)
+            ? float2(0.68 * L, 0.68 * L)
+            : float2(0.86 * L, 0.90 * L);
+        float2 cq = (rel - copyCenter) / badgeVis;
+        float dBoxOuter = sdRoundedBox(cq, float2(0.215 * L, 0.215 * L), 0.045 * L);
+        float dBoxFrame = abs(dBoxOuter) - 0.036 * L;
+        float dH = sdSegment(cq, float2(-0.115 * L, 0.0), float2(0.115 * L, 0.0)) - 0.034 * L;
+        float dV = sdSegment(cq, float2(0.0, -0.115 * L), float2(0.0, 0.115 * L)) - 0.034 * L;
+        float dPlus = smin(dH, dV, 0.016 * L);
+        float dBadge = min(dBoxFrame, dPlus);
+        float2 dq = cq - float2(-0.22 * L, -0.20 * L);
+        float dDocFrame = abs(sdRoundedBox(dq, float2(0.22 * L, 0.20 * L), 0.04 * L)) - 0.030 * L;
+        float dDocCut = max(dDocFrame, -(dBoxOuter - 0.06 * L));
+        return min(dBadge, dDocCut) * badgeVis;
     }
     [branch]
     if (shapeId == SHAPE_ALIAS)
@@ -1851,7 +1938,8 @@ inline constexpr const char* kFluidCursorHLSL_Part4 = R"HLSL(
             : ((IsResizeShape(prevShape) || IsPanShape(prevShape) || prevShape == SHAPE_MOVEALL || prevShape == SHAPE_UPARROW ||
                 prevShape == SHAPE_COL_RESIZE || prevShape == SHAPE_ROW_RESIZE || prevShape == SHAPE_CELL ||
                 prevShape == SHAPE_APPSTARTING || prevShape == SHAPE_HELP || prevShape == SHAPE_PIN ||
-                prevShape == SHAPE_PERSON || prevShape == SHAPE_COPY || prevShape == SHAPE_ALIAS) ? 0.50 : 0.0);
+                prevShape == SHAPE_PERSON || prevShape == SHAPE_COPY || prevShape == SHAPE_ALIAS ||
+                ((IsArrowLikeShape(prevShape) || prevShape == SHAPE_RIGHT_ARROW) && cursorStyle == 8)) ? 0.50 : 0.0);
         float currSlender = (currShape == SHAPE_IBEAM || currShape == SHAPE_VERT_TEXT || currShape == SHAPE_CROSS ||
                              currShape == SHAPE_WAIT || currShape == SHAPE_NO ||
                              currShape == SHAPE_ZOOM_IN || currShape == SHAPE_ZOOM_OUT ||
@@ -1860,7 +1948,8 @@ inline constexpr const char* kFluidCursorHLSL_Part4 = R"HLSL(
             : ((IsResizeShape(currShape) || IsPanShape(currShape) || currShape == SHAPE_MOVEALL || currShape == SHAPE_UPARROW ||
                 currShape == SHAPE_COL_RESIZE || currShape == SHAPE_ROW_RESIZE || currShape == SHAPE_CELL ||
                 currShape == SHAPE_APPSTARTING || currShape == SHAPE_HELP || currShape == SHAPE_PIN ||
-                currShape == SHAPE_PERSON || currShape == SHAPE_COPY || currShape == SHAPE_ALIAS) ? 0.50 : 0.0);
+                currShape == SHAPE_PERSON || currShape == SHAPE_COPY || currShape == SHAPE_ALIAS ||
+                ((IsArrowLikeShape(currShape) || currShape == SHAPE_RIGHT_ARROW) && cursorStyle == 8)) ? 0.50 : 0.0);
         float slenderFactor = lerp(prevSlender, currSlender, shapeBlend);
         float highContrastBoost = smoothstep(0.92, 0.98, arrowRimColor.a);
         float rimWidth = (lerp(1.02, 0.92, slenderFactor) + 0.14 * highContrastBoost * (1.0 - 0.65 * slenderFactor)) * dpi;

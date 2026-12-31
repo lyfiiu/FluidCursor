@@ -350,5 +350,15 @@
   "Preview · Effects paused": "Просмотр · Эффекты на паузе",
   "Arc return": "Возврат по дуге",
   "Could not open config.json": "Не удалось открыть config.json.",
-  "Profile saved": "Профиль сохранён"
+  "Profile saved": "Профиль сохранён",
+  "Cursor becomes A": "Курсор как A",
+  "Shake zoom": "Масштаб тряски",
+  "My presets": "Мои пресеты",
+  "My preset": "Мой пресет",
+  "No saved presets yet": "Нет сохранённых пресетов",
+  "+ Save current as new preset...": "+ Сохранить как пресет...",
+  "Save preset": "Сохранить пресет",
+  "Enter preset name": "Введите название пресета",
+  "Save": "Сохранить",
+  "Cancel": "Отмена"
 }

@@ -240,6 +240,11 @@ struct PrecompDart {
     Vec2 ppTip, ppKeel, ppWL, ppIL, ppIR, ppWR;
     // LightningBolt vertices
     Vec2 lbTip, lbTail, lbP0, lbP1, lbP2, lbP3, lbP4, lbP5;
+    // CapsLock 'A' pointer vertices (same slant frame & Grow/Spin morph as other pointer styles)
+    Vec2 capsApex, capsFootL, capsFootR, capsBarL, capsBarR;
+    float capsBarRad = 0.0f;
+    float capsBarVis = 0.0f;
+    float capsJoinK = 0.0f;
     float backX = 0.0f;
     float rCorner = 0.0f;
     float halfW = 0.0f;
@@ -248,6 +253,7 @@ struct PrecompDart {
     bool isClassic = false;
     bool isPaperPlane = false;
     bool isLightning = false;
+    bool isCapsA = false;
     // Skydive notch
     float notchVis = 0.0f;
     Vec2 notchCenter{ 0.0f, 0.0f };
@@ -259,6 +265,9 @@ struct PrecompDart {
     float stemEnd = 0.0f;
     float stemR = 0.0f;
     float stemK = 0.0f;
+    // Rest-pose visual tip centering offset so Skydive/Classic rounded noses sit dead-on (0,0)
+    float restFwdShift = 0.0f;
+    float restSideShift = 0.0f;
 
     static PrecompDart Build(float L, float rHead, float ca, float sa, float morph, float curveSpin, int cursorStyle, bool growMode) noexcept {
         PrecompDart d{};
@@ -267,9 +276,57 @@ struct PrecompDart {
         d.isClassic = (cursorStyle == 1);
         d.isPaperPlane = (cursorStyle == 4);
         d.isLightning = (cursorStyle == 5);
+        d.isCapsA = (cursorStyle == 8);
 
         const float midPulse = std::sin(Saturate(morph) * kPi);
         const float targetHeadR = rHead * (1.0f - 0.12f * midPulse);
+
+        if (d.isCapsA) {
+            const float baseStroke = L * 0.068f;
+            const float baseLen    = L * 0.98f;
+            const float baseHalfW  = L * 0.375f;
+            float apexX = 0.0f, footX = 0.0f, footYPos = 0.0f, footYNeg = 0.0f;
+            if (growMode) {
+                const float grow    = 1.0f - Saturate(morph);
+                const float gTip    = SmoothStep(0.04f, 0.72f, grow);
+                const float gLen    = std::pow(SmoothStep(0.02f, 0.88f, grow), 0.82f);
+                const float gWing   = std::pow(SmoothStep(0.06f, 0.90f, grow), 0.92f);
+                const float gCorner = SmoothStep(0.04f, 0.68f, grow);
+
+                d.rCorner    = Lerp(targetHeadR, baseStroke, gCorner);
+                apexX        = Lerp(0.0f, -baseStroke, gTip);
+                footX        = Lerp(0.0f, -(baseLen - baseStroke), gLen);
+                footYPos     = Lerp(0.0f, std::max(baseHalfW - baseStroke, 0.5f), gWing);
+                footYNeg     = footYPos;
+                d.capsBarVis = SmoothStep(0.28f, 0.92f, grow);
+            } else {
+                const float mWing   = SmoothStep(0.06f, 0.80f, morph);
+                const float mLen    = SmoothStep(0.08f, 0.88f, morph);
+                const float mCorner = SmoothStep(0.18f, 0.88f, morph);
+                const float mMerge  = SmoothStep(0.32f, 0.96f, morph);
+
+                d.rCorner          = Lerp(baseStroke, targetHeadR, mCorner);
+                const float pivotX = Lerp(-L * 0.42f, 0.0f, mMerge);
+                apexX              = Lerp(-baseStroke, pivotX, mLen);
+                footX              = Lerp(-(baseLen - baseStroke), pivotX, mLen);
+                const float wScale = 1.0f - std::pow(mWing, 0.85f);
+                const float asym   = std::clamp(curveSpin, -1.0f, 1.0f) * midPulse * 0.16f;
+                const float baseFY = std::max(baseHalfW - baseStroke, 0.5f) * wScale;
+                footYPos           = std::max(baseFY * (1.0f + asym), 0.0f);
+                footYNeg           = std::max(baseFY * (1.0f - asym), 0.0f);
+                d.capsBarVis       = 1.0f - SmoothStep(0.04f, 0.52f, morph);
+            }
+            d.capsApex  = { apexX, 0.0f };
+            d.capsFootL = { footX, -footYNeg };
+            d.capsFootR = { footX,  footYPos };
+            const float barFrac = Lerp(0.12f, 0.67f, d.capsBarVis);
+            const float barX    = Lerp(apexX, footX, barFrac);
+            d.capsBarL   = { barX, -footYNeg * barFrac };
+            d.capsBarR   = { barX,  footYPos * barFrac };
+            d.capsBarRad = Lerp(d.rCorner * 0.55f, baseStroke * 0.88f, d.capsBarVis);
+            d.capsJoinK = 0.020f * L * d.capsBarVis;
+            return d;
+        }
 
         if (d.isLightning) {
             const float baseTipR = L * 0.016f;
@@ -368,6 +425,9 @@ struct PrecompDart {
         const float baseTipR = d.isClassic ? (L * 0.055f) : (L * 0.100f);
         const float bodyLen  = d.isClassic ? (L * 0.82f)  : L;
         const float baseW    = d.isClassic ? (L * 0.385f) : (L * 0.435f);
+        const float restAlign = 1.0f - SmoothStep(0.05f, 0.50f, morph);
+        d.restSideShift = 0.48f * baseTipR * restAlign;
+        d.restFwdShift  = -0.05f * baseTipR * restAlign;
 
         float ax = 0.0f, asym = 0.0f;
         if (growMode) {
@@ -426,6 +486,16 @@ struct PrecompDart {
 
     inline float Eval(Vec2 rel) const noexcept {
         Vec2 pLocal{ Dot(rel, fwd), Dot(rel, side) };
+        if (isCapsA) {
+            float dL = SdSegment(pLocal, capsApex, capsFootL) - rCorner;
+            float dR = SdSegment(pLocal, capsApex, capsFootR) - rCorner;
+            float dOut = SMin(dL, dR, capsJoinK);
+            if (capsBarVis > 0.01f) {
+                float dBar = SdSegment(pLocal, capsBarL, capsBarR) - capsBarRad;
+                dOut = SMin(dOut, dBar, capsJoinK);
+            }
+            return dOut;
+        }
         if (isLightning) {
             float dSeg = SdSegment(pLocal, lbTip, lbTail) - rCorner;
             if (!hasTri) return dSeg;
@@ -444,20 +514,21 @@ struct PrecompDart {
             float dPlane = std::min(std::min(d1, d2), std::min(d3, d4)) - rCorner;
             return (triBlend >= 0.9999f) ? dPlane : Lerp(dSeg, dPlane, triBlend);
         }
-        float dSeg = SdSegment(pLocal, A, Vec2{ backX, 0.0f }) - rCorner;
+        Vec2 pArrow{ pLocal.x - restFwdShift, pLocal.y + restSideShift };
+        float dSeg = SdSegment(pArrow, A, Vec2{ backX, 0.0f }) - rCorner;
         float dTri = dSeg;
         if (hasTri) {
-            float triRaw = SdTriangle(pLocal, A, B, C) - rCorner;
+            float triRaw = SdTriangle(pArrow, A, B, C) - rCorner;
             dTri = (triBlend >= 0.9999f) ? triRaw : Lerp(dSeg, triRaw, triBlend);
         }
         if (!isClassic) {
             if (notchVis > 0.001f) {
-                float dNotch = Length(pLocal - notchCenter) - notchR;
+                float dNotch = Length(pArrow - notchCenter) - notchR;
                 dTri = SMax(dTri, -dNotch, notchK);
             }
         } else {
             if (stemVis > 0.01f) {
-                float dStem = SdSegment(pLocal, Vec2{ stemStart, 0.0f }, Vec2{ stemEnd, 0.0f }) - stemR;
+                float dStem = SdSegment(pArrow, Vec2{ stemStart, 0.0f }, Vec2{ stemEnd, 0.0f }) - stemR;
                 dTri = SMin(dTri, dStem, stemK);
             }
         }
@@ -756,9 +827,23 @@ float EvalArrowBadgeSDF(int shapeId, Vec2 rel, float L, float morph, int cursorS
         return SMax(dPin, -dHole, 0.014f * L) * badgeVis;
     }
     if (shapeId == kShapeCopy) {
-        float dH = SdSegment(q, Vec2{ -0.145f * L, 0.0f }, Vec2{ 0.145f * L, 0.0f }) - 0.048f * L;
-        float dV = SdSegment(q, Vec2{ 0.0f, -0.145f * L }, Vec2{ 0.0f, 0.145f * L }) - 0.048f * L;
-        return SMin(dH, dV, 0.024f * L) * badgeVis;
+        // Framed drag-copy badge below-right of the arrow (#95): subtle offset drag-item
+        // square behind a crisp outlined [+] box so it matches Windows OLE drag-copy proportions.
+        Vec2 copyCenter = (cursorStyle == 2 || cursorStyle == 3)
+            ? Vec2{ 0.68f * L, 0.68f * L }
+            : Vec2{ 0.86f * L, 0.90f * L };
+        Vec2 cq = (rel - copyCenter) / badgeVis;
+        float dBoxOuter = SdRoundedBox(cq, Vec2{ 0.215f * L, 0.215f * L }, 0.045f * L);
+        float dBoxFrame = std::abs(dBoxOuter) - 0.036f * L;
+        float dH = SdSegment(cq, Vec2{ -0.115f * L, 0.0f }, Vec2{ 0.115f * L, 0.0f }) - 0.034f * L;
+        float dV = SdSegment(cq, Vec2{ 0.0f, -0.115f * L }, Vec2{ 0.0f, 0.115f * L }) - 0.034f * L;
+        float dPlus = SMin(dH, dV, 0.016f * L);
+        float dBadge = std::min(dBoxFrame, dPlus);
+        // Subtle drag-document outline tucked upper-left of the [+] box, cleanly cut out around [+]
+        Vec2 dq = cq - Vec2{ -0.22f * L, -0.20f * L };
+        float dDocFrame = std::abs(SdRoundedBox(dq, Vec2{ 0.22f * L, 0.20f * L }, 0.04f * L)) - 0.030f * L;
+        float dDocCut = std::max(dDocFrame, -(dBoxOuter - 0.06f * L));
+        return std::min(dBadge, dDocCut) * badgeVis;
     }
     if (shapeId == kShapeAlias) {
         float dArc = SdArcRing(q - Vec2{ 0.04f * L, 0.10f * L }, 0.78f, 1.80f, 0.155f * L, 0.042f * L);
@@ -1038,7 +1123,8 @@ inline float ShapeSlenderWeight(int s, int cursorStyle) noexcept {
     if (IsResizeShape(s) || IsPanShape(s) || s == kShapeMoveAll || s == kShapeUpArrow ||
         s == kShapeColResize || s == kShapeRowResize || s == kShapeCell ||
         s == kShapeAppStarting || s == kShapeHelp || s == kShapePin ||
-        s == kShapePerson || s == kShapeCopy || s == kShapeAlias) {
+        s == kShapePerson || s == kShapeCopy || s == kShapeAlias ||
+        ((IsArrowLikeShape(s) || s == kShapeRightArrow) && cursorStyle == 8)) {
         return 0.50f;
     }
     return 0.0f;
@@ -1142,8 +1228,8 @@ void SdfRasterizer::RenderToBuffer(
     float headMidGrayTarget = 0.96f;
     bool bwLightOnDark = true;
     if (useBackdropInvert) {
-        const int hxs = static_cast<int>(std::lround(snap.headX));
-        const int hys = static_cast<int>(std::lround(snap.headY));
+        const int hxs = static_cast<int>(std::floor(snap.headX));
+        const int hys = static_cast<int>(std::floor(snap.headY));
         const int d = std::max(4, static_cast<int>(std::lround((isBwInvert ? 9.0f : 6.0f) * snap.dpiScale)));
         float sumLuma = 0.0f;
         const int offsets[9][2] = {

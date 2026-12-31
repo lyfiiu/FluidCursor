@@ -350,5 +350,15 @@
   "Preview · Effects paused": "Prévia · Efeitos em pausa",
   "Arc return": "Retorno em arco",
   "Could not open config.json": "Não foi possível abrir config.json.",
-  "Profile saved": "Perfil salvo"
+  "Profile saved": "Perfil salvo",
+  "Cursor becomes A": "Cursor vira A",
+  "Shake zoom": "Zoom ao agitar",
+  "My presets": "Minhas predef.",
+  "My preset": "Minha predef.",
+  "No saved presets yet": "Nenhuma predefinição salva",
+  "+ Save current as new preset...": "+ Salvar como predefinição...",
+  "Save preset": "Salvar predefinição",
+  "Enter preset name": "Nome da predefinição",
+  "Save": "Salvar",
+  "Cancel": "Cancelar"
 }

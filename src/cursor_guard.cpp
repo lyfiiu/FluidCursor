@@ -468,11 +468,21 @@ CursorShape MatchKnownNormalCursor(const PanFeatures& f) {
         0xbbf0be09a0583272ULL, 0xc20b8339cad026e2ULL, 0xc61cc6429aadf456ULL,
         0xcde3b4e7bfac7f29ULL, 0xd1b454de82e2e845ULL, 0xd44d984b8c4d0d2dULL,
         0xdf7f42b57fe8f70aULL, 0xdf941a69f9146c40ULL, 0xe479a6f73dbda665ULL,
+        // Small-size (16/20/24/28px) ole32.dll #3/#6 & comctl32.dll #104 copy cursors (#95)
+        0xb0cb8d5652f7814bULL, 0x01f9a75d7494e982ULL, 0x341b50e875321355ULL,
+        0x7e9a53e81f1f7b53ULL, 0x5db386cdadc013a1ULL, 0x37889854c8fabf76ULL,
+        0x314398fa86026ac5ULL, 0x80f057db7bbff1daULL,
+        0x9825ee02c87938b9ULL, 0xc51821805d128864ULL, 0x2e8f93ed11ebed74ULL,
+        0x0f7f6c5ab37acd82ULL,
     };
-    if (f.aspect >= 60 && f.aspect <= 70)
+    if (f.aspect >= 60 && f.aspect <= 72)
         for (auto key : copy) if (f.normalKey == key) return CursorShape::Copy;
     static constexpr uint64_t alias[] = {
         0x00e3fa73cdca3ce3ULL, 0x1ab3719c603e4ce3ULL, 0x244b4275cdfa0085ULL,
+        // Small-size (16/20/24/28px) ole32.dll #4 & #7 shortcut/alias cursors
+        0xab569e739ec4c157ULL, 0x38a547d4415c601eULL, 0x4b2506fb2c7cc8beULL,
+        0xa8616767b8a6b727ULL, 0xdfae6d93bda36999ULL, 0x9bee147fb38f0074ULL,
+        0x4da8ec449c36ba0fULL, 0x2f366bd914ddc00aULL,
         0x2a81090fe73e1094ULL, 0x3116a60ea2e4beb5ULL, 0x3479dcb112531056ULL,
         0x40ed6cd085a89179ULL, 0x4f8fbbb41478e1afULL, 0x68ae8f7e9433eb96ULL,
         0x71fbd6da10c47245ULL, 0x81d955621e6856dcULL, 0x858ab6ed462dbd79ULL,
@@ -485,7 +495,7 @@ CursorShape MatchKnownNormalCursor(const PanFeatures& f) {
         0xdeaaacefa051fbdeULL, 0xdfd7d207366784f6ULL, 0xe13f216729f85571ULL,
         0xfb3fc25c8e8b9dc7ULL,
     };
-    if (f.aspect >= 60 && f.aspect <= 70)
+    if (f.aspect >= 60 && f.aspect <= 72)
         for (auto key : alias) if (f.normalKey == key) return CursorShape::Alias;
     // Windows RichEdit / Notepad / WordPad right-pointing line-selection margin arrow (msftedit.dll & riched20.dll #107)
     static constexpr uint64_t rightArrow[] = {
@@ -1203,40 +1213,43 @@ void CursorGuard::ApplySlotMode(HardwareSlotMode targetMode, bool forceReinstall
             lastSlotVerifyMs_ = GetTickCount64();
         }
     } else {
-        // Restore Native Windows system cursors with short retry backoff for screenshot/desktop transitions
+        // Restore Native Windows system cursors.
+        // Prefer SPI_SETCURSORS first so Windows 10/11 Ease of Access enlarged/colored vector pointers
+        // reload cleanly at full resolution instead of falling back to flattened 32x32 CopyIcon bitmaps!
         ULONGLONG nowMs = GetTickCount64();
         if (lastRestoreAttemptMs_ != 0 && (nowMs - lastRestoreAttemptMs_ < 40)) {
             return;
         }
         lastRestoreAttemptMs_ = nowMs;
 
-        bool anyStillModified = false;
+        bool anyModified = false;
         for (size_t i = 0; i < kSlotCount; ++i) {
-            if (!slotModified_[i]) continue;
-            bool slotRestored = false;
-            if (savedCursors_[i]) {
-                HCURSOR copy = static_cast<HCURSOR>(CopyIcon(savedCursors_[i]));
-                if (copy) {
-                    if (SetSystemCursor(copy, kSlots[i].ocrId)) {
-                        slotRestored = true;
-                    } else {
-                        DestroyCursor(copy);
-                    }
-                }
-            }
-            if (slotRestored) {
-                slotModified_[i] = false;
-                sharedHandles_[i] = LoadCursorW(nullptr, kSlots[i].idcId);
-            } else {
-                anyStillModified = true;
-            }
+            if (slotModified_[i]) { anyModified = true; break; }
         }
-        if (anyStillModified) {
-            if (nowMs - lastEmergencyRestoreMs_ >= 120) {
-                lastEmergencyRestoreMs_ = nowMs;
-                if (SystemParametersInfoW(SPI_SETCURSORS, 0, nullptr, 0) != FALSE) {
-                    slotModified_.fill(false);
-                    anyStillModified = false;
+
+        bool anyStillModified = false;
+        if (anyModified) {
+            if (SystemParametersInfoW(SPI_SETCURSORS, 0, nullptr, 0) != FALSE) {
+                slotModified_.fill(false);
+            } else {
+                for (size_t i = 0; i < kSlotCount; ++i) {
+                    if (!slotModified_[i]) continue;
+                    bool slotRestored = false;
+                    if (savedCursors_[i]) {
+                        HCURSOR copy = static_cast<HCURSOR>(CopyIcon(savedCursors_[i]));
+                        if (copy) {
+                            if (SetSystemCursor(copy, kSlots[i].ocrId)) {
+                                slotRestored = true;
+                            } else {
+                                DestroyCursor(copy);
+                            }
+                        }
+                    }
+                    if (slotRestored) {
+                        slotModified_[i] = false;
+                    } else {
+                        anyStillModified = true;
+                    }
                 }
             }
             for (size_t i = 0; i < kSlotCount; ++i) {
@@ -1381,6 +1394,18 @@ bool CursorGuard::IsFullscreenAppActive(HWND fg) const {
         if (IsBrowserProcessName(baseName.c_str())) return false;
         if (IsShellHostProcessName(baseName)) return false;
         if (IsDesktopPetProcessName(baseName)) return false;
+        // Fullscreen video players (PotPlayer / VLC / mpv / MPC-HC / Bilibili / Windows Media Player)
+        // are media viewers, not 3D games — do not trigger "pause in fullscreen games".
+        static const wchar_t* kMediaPlayers[] = {
+            L"PotPlayerMini64.exe", L"PotPlayerMini.exe", L"PotPlayer64.exe", L"PotPlayer.exe",
+            L"mpv.exe", L"vlc.exe",
+            L"mpc-hc64.exe", L"mpc-hc.exe", L"mpc-be64.exe", L"mpc-be.exe",
+            L"Bilibili.exe", L"kodi.exe", L"Video.UI.exe",
+            L"Microsoft.Media.Player.exe", L"MediaPlayer.exe"
+        };
+        for (const wchar_t* mp : kMediaPlayers) {
+            if (_wcsicmp(baseName.c_str(), mp) == 0) return false;
+        }
         // Desktop organizer hosts (e.g. Coodesker) are desktop layers, never fullscreen games.
         if (_wcsicmp(baseName.c_str(), L"Coodesker.exe") == 0 ||
             _wcsicmp(baseName.c_str(), L"Coodesker64.exe") == 0) {

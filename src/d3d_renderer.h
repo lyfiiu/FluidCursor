@@ -94,7 +94,8 @@ public:
         std::array<HCURSOR, 16>& outCursors,
         std::array<POINT, 16>& outHotspots,
         std::array<HardwareCursorBakeMetrics, 16>* outMetrics = nullptr,
-        const std::wstring* debugPreviewPngPath = nullptr);
+        const std::wstring* debugPreviewPngPath = nullptr,
+        bool capsLockA = false);
 
     // Query DPI scale, native refresh rate, and virtual-display flag of the monitor containing point
     float GetDpiScaleAt(POINT pt) const;

@@ -350,5 +350,15 @@
   "Preview · Effects paused": "Preview · Effects paused",
   "Arc return": "Arc return",
   "Could not open config.json": "Could not open config.json",
-  "Profile saved": "Profile saved"
+  "Profile saved": "Profile saved",
+  "Cursor becomes A": "Cursor becomes A",
+  "Shake zoom": "Shake zoom",
+  "My presets": "My presets",
+  "My preset": "My preset",
+  "No saved presets yet": "No saved presets yet",
+  "+ Save current as new preset...": "+ Save current as new preset...",
+  "Save preset": "Save preset",
+  "Enter preset name": "Enter preset name",
+  "Save": "Save",
+  "Cancel": "Cancel"
 }

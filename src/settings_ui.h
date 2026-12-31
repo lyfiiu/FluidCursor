@@ -161,6 +161,7 @@ private:
     bool wndClassRegistered_ = false;
 
     bool darkMode_ = true;
+    COLORREF systemAccent_ = RGB(96, 205, 255);
     bool minimized_ = false;
     int activeTab_ = 0;
     struct Section {
@@ -174,6 +175,7 @@ private:
     int contentScrollY_ = 0;
     int contentMaxScrollY_ = 0;
     int hoverIndex_ = -1;
+    int previewHoverIndex_ = -1;
     int activeSliderId_ = -1;
     bool sliderDirtyPending_ = false;
     int wheelAccum_ = 0;
@@ -192,7 +194,6 @@ private:
     int languagePopupScroll_ = 0;
     int capturingHotkeyId_ = -1; // -1 = none, 0 = toggleHotkey, 1 = settingsHotkey
     bool hotkeyConflict_[2]{ false, false };
-    bool profileMatches_ = false;
     bool configSaveFailed_ = false;
     bool configAutoSavePaused_ = false;
     HwPointerStatus hwStatus_ = HwPointerStatus::SoftwareNormal;

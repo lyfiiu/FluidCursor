@@ -527,8 +527,8 @@ void CustomSkinManager::CompositeFrame(
     const float scale = std::clamp((targetSizePx * 1.38f) / std::max(maxSide, 1.0f), 0.25f, 4.0f);
     const float dstW = static_cast<float>(frame.width) * scale;
     const float dstH = static_cast<float>(frame.height) * scale;
-    const float dstLeft = (headX - target.originX) - static_cast<float>(frame.hotX) * scale;
-    const float dstTop  = (headY - target.originY) - static_cast<float>(frame.hotY) * scale;
+    const float dstLeft = (headX - target.originX) - (static_cast<float>(frame.hotX) + 0.5f) * scale;
+    const float dstTop  = (headY - target.originY) - (static_cast<float>(frame.hotY) + 0.5f) * scale;
 
     const int rx0 = (target.clipW > 0 && target.clipH > 0) ? std::clamp(target.clipX, 0, target.width) : 0;
     const int ry0 = (target.clipW > 0 && target.clipH > 0) ? std::clamp(target.clipY, 0, target.height) : 0;

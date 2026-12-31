@@ -7,8 +7,8 @@
 
 namespace fc {
 
-inline constexpr const wchar_t* kAppVersionW = L"2.7.0";
-inline constexpr const char* kAppVersionA = "2.7.0";
+inline constexpr const wchar_t* kAppVersionW = L"2.8.0";
+inline constexpr const char* kAppVersionA = "2.8.0";
 
 // Standard upper-left pointer rest orientation (-116 deg in screen Y-down coords)
 inline constexpr float kRestAngleRad = -2.0245819f;
@@ -30,7 +30,8 @@ enum class CursorStyle : int {
     PaperPlane = 4, // Minimalist folded origami paper plane dart
     Lightning  = 5, // Electric jagged lightning bolt pointer
     Native     = 6, // Keep genuine Windows native system pointer + overlay fluid trail
-    CustomSkin = 7  // User-imported .cur / .ani / .png cursor skin + trail & morph
+    CustomSkin = 7, // User-imported .cur / .ani / .png cursor skin + trail & morph
+    CapsA      = 8  // Internal runtime-only CapsLock uppercase 'A' pointer style (never persisted)
 };
 
 enum class TrailStyle : int {
@@ -74,6 +75,7 @@ enum class ParamId : int {
     CustomSkinOffsetX,
     CustomSkinOffsetY,
     ArrowOpacityPct,
+    ShakeMaxScale,
     Count
 };
 
@@ -98,7 +100,8 @@ constexpr ParamRange kParamRanges[static_cast<int>(ParamId::Count)] = {
     {  20.0f,  250.0f,  5.0f }, // RemoteCursorScalePct (%)
     { -60.0f,   60.0f,  1.0f }, // CustomSkinOffsetX (px)
     { -60.0f,   60.0f,  1.0f }, // CustomSkinOffsetY (px)
-    {  20.0f,  100.0f,  1.0f }  // ArrowOpacity (%)
+    {  20.0f,  100.0f,  1.0f }, // ArrowOpacity (%)
+    {   1.5f,    4.5f,  0.1f }  // ShakeMaxScale (x)
 };
 
 struct ColorRGBA {
@@ -122,6 +125,7 @@ struct ThemeColors {
 struct SavedProfile {
     bool operator==(const SavedProfile&) const = default;
     bool valid = false;
+    std::string name;
     ThemePreset basePreset = ThemePreset::Invert;
     CursorStyle cursorStyle = CursorStyle::Skydive;
     TrailStyle trailStyle = TrailStyle::Minimal;
@@ -138,6 +142,7 @@ struct SavedProfile {
     bool physicsMotionBlur = false;
     bool clickPulse = true;
     bool shakeToLocate = false;
+    float shakeMaxScale = 2.6f;
     float arrowSize = 22.0f;
     float arrowOpacity = 0.94f;
     float glowStrength = 0.14f;
@@ -197,6 +202,7 @@ struct AppConfig {
     bool directionalRecovery = true;  // CW/CCW curvature-aware bloom & angular settle (in Spin mode)
     bool physicsMotionBlur = false;   // Frame-displacement physical shutter motion blur trail mode
     bool shakeToLocate = false;       // macOS-style shake cursor rapidly to enlarge & locate
+    float shakeMaxScale = 2.6f;       // Target enlargement multiplier [1.5..4.5] when shake-to-locate triggers
     bool cpuRendering = true;         // Participate in tile shading while the GPU is running
     bool gpuAcceleration = true;      // Optional D3D11 compute, with same-frame CPU fallback
     bool excludeFromCapture = false;  // Hide overlay cursor from screenshots / screen capture (WDA_EXCLUDEFROMCAPTURE)
@@ -228,8 +234,10 @@ struct AppConfig {
     float customSkinOffsetX = 0.0f;
     float customSkinOffsetY = 0.0f;
 
-    // Optional user-saved snapshot so switching built-in presets never loses custom tuning
+    // Legacy single saved snapshot (kept synced with userPresets[0] for backward compatibility)
     SavedProfile savedProfile{};
+    // Multiple named user presets saved by the user
+    std::vector<SavedProfile> userPresets;
 
     ThemeColors ResolveTheme() const;
     void ApplyPreset(ThemePreset p);
@@ -240,6 +248,11 @@ struct AppConfig {
     void SaveCurrentToProfile();
     bool ApplySavedProfile();
     void ClearSavedProfile();
+    int FindMatchingUserPreset() const;
+    int SaveOrUpdateUserPreset(const std::string& name);
+    bool ApplyUserPreset(size_t index);
+    bool DeleteUserPreset(size_t index);
+    static bool ProfileMatchesAppearance(const SavedProfile& a, const SavedProfile& b);
 };
 
 class ConfigManager {
