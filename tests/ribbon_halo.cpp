@@ -30,38 +30,24 @@ float Phase(int i, float h, float d, float time, float arc) {
     const float wave = std::sin(arc * 16.0f - time * 7.5f + d * 0.14f / kDpi);
     return arc * 5.2f - time * 2.8f + wave * 0.65f;
 }
-float Coverage(const RibbonCandidate& c) {
-    if (c.d >= kGlow) return 0.0f;
-    const float g = std::exp(-std::max(c.d, 0.0f) / (kGlow * 0.48f)) *
-                    (1.0f - Smooth(0.0f, kGlow, c.d));
-    return c.alpha * g;
-}
-
 struct Sample {
     RibbonCandidate selected;
     float core, peak, max, arc, phase;
 };
 
 struct Path {
-    std::vector<float> ds;
     RibbonCandidate best{1e6f, 0.0f, 0.0f, 0.0f};
     float glow = kGlow;
     float peak = 0.0f;
+    explicit Path(float g = kGlow) : glow(g) {}
     void Add(const RibbonCandidate& c) {
-        ds.push_back(c.d);
         SelectRibbonHalo(c, best);
+        // Coverage is the union over candidates, evaluated with the same
+        // glow radius the shader would use. (A hard-coded radius made the
+        // radius-isolation checks tautological.)
+        peak = std::max(peak, RibbonHalo::CandidateCoverage(c.alpha, c.d, glow));
     }
-    void Finish(float glow) {
-        this->glow = glow;
-        RibbonCandidate visible = best;
-        if (visible.d >= glow) {
-            peak = 0.0f;
-        } else {
-            const float gCov = std::exp(-std::max(visible.d, 0.0f) / std::max(glow * 0.48f, 1.0f)) *
-                               (1.0f - Smooth(0.0f, glow, visible.d));
-            peak = visible.alpha * gCov;
-        }
-    }
+    void Finish(float /*glow*/) {}
 };
 
 // Recreate the shader's full-ribbon coverage and color selection in a row.
@@ -69,7 +55,7 @@ struct Path {
 Sample At(float y, float time, bool fluid, float glow = kGlow, int first = 0, int end = kSegments,
           bool reverse = false) {
     const float dRaw = std::abs(y - 0.5f);
-    Path path;
+    Path path(glow);
     float core = 0.0f;
     for (int k = 0; k < kSegments; ++k) {
         const int i = reverse ? (kSegments - 1 - k) : k;
@@ -224,6 +210,60 @@ int main() {
         std::abs(b.arc - 0.5f) > 1e-6f || std::abs(b.phase - 2.0f) > 1e-6f) {
         ++err;
         std::printf("FAIL coincident tie: %.8f %.8f %.8f / %.8f %.8f %.8f\n", a.alpha, a.arc, a.phase, b.alpha, b.arc, b.phase);
+    }
+    // Two crossing branches: a faded branch is nearest, but a slightly farther
+    // branch is much brighter. Coverage must be the union (not just nearest),
+    // and colour must blend by coverage so the hue does not jump at the seam.
+    {
+        const float glow = 26.0f;
+        const RibbonCandidate faded{0.0f, 0.2f, 0.05f, 0.0f};
+        const RibbonCandidate bright{6.0f, 1.0f, 0.9f, 1.2f};
+        const float covFaded = RibbonHalo::CandidateCoverage(faded.alpha, faded.d, glow);
+        const float covBright = RibbonHalo::CandidateCoverage(bright.alpha, bright.d, glow);
+        RibbonHalo h1;
+        h1.Add(faded, glow);
+        h1.Add(bright, glow);
+        RibbonHalo h2;
+        h2.Add(bright, glow);
+        h2.Add(faded, glow);
+        const float w = covFaded + covBright;
+        const float expectArc = (covFaded * faded.arc + covBright * bright.arc) / w;
+        const float expectPhase = std::atan2(
+            covFaded * std::sin(faded.phase) + covBright * std::sin(bright.phase),
+            covFaded * std::cos(faded.phase) + covBright * std::cos(bright.phase));
+        const float expectCoverage = std::max(covFaded, covBright);
+        if (covBright <= covFaded + 1e-4f ||
+            std::abs(h1.Coverage(glow) - expectCoverage) > 1e-6f ||
+            std::abs(h1.WeightedArc() - expectArc) > 1e-6f ||
+            std::abs(h1.WeightedPhase() - expectPhase) > 1e-6f ||
+            std::abs(h1.WeightedArc() - h2.WeightedArc()) > 1e-6f ||
+            std::abs(h1.WeightedPhase() - h2.WeightedPhase()) > 1e-6f) {
+            ++err;
+            std::printf("FAIL crossing halo: cov %.6f/%.6f arc %.6f (expect %.6f) phase %.6f (expect %.6f)\n",
+                        h1.Coverage(glow), expectCoverage, h1.WeightedArc(), expectArc,
+                        h1.WeightedPhase(), expectPhase);
+        } else {
+            std::printf("PASS crossing halo union coverage and coverage-weighted colour (order independent)\n");
+        }
+    }
+    {
+        // Equal-coverage, opposite-phase candidates cancel the circular
+        // resultant. atan2(0,0) would be arbitrary; the nearest phase is the
+        // defined fallback.
+        const float glow = 26.0f;
+        float dB = 0.0f;
+        while (dB < glow && RibbonHalo::CandidateCoverage(1.0f, dB, glow) > 0.5f) dB += 0.001f;
+        RibbonHalo h;
+        h.Add({0.0f, 0.5f, 0.2f, 0.0f}, glow);
+        h.Add({dB, 1.0f, 0.8f, 3.14159265358979f}, glow);
+        if (!std::isfinite(h.WeightedPhase()) ||
+            std::abs(h.WeightedPhase() - h.phase) > 1e-6f) {
+            ++err;
+            std::printf("FAIL degenerate circular average: weighted %.6f, nearest %.6f\n",
+                        h.WeightedPhase(), h.phase);
+        } else {
+            std::printf("PASS degenerate circular average falls back to nearest phase\n");
+        }
     }
     if (err) return Fail("numerical checks");
     std::printf("PASS numeric checks\n");
