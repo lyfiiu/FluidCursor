@@ -116,6 +116,13 @@ struct SettingsLayoutTest {
         const auto size = find(Kind::Slider);
         CHECK_UI(size.kind == Kind::Slider);
         const auto before = panel.currentCfg_;
+        // Clicking a control focuses it; clicking blank space must clear that
+        // focus so the ring can be dismissed with the mouse again.
+        panel.HandleClick(find(Kind::NavTab));
+        CHECK_UI(panel.focusKind_ == Kind::NavTab && panel.focusId_ == 0);
+        panel.WndProc(nullptr, WM_LBUTTONDOWN, 0, MAKELPARAM(735, 635));
+        CHECK_UI(panel.focusKind_ == Kind::None && panel.focusId_ == -1);
+        panel.WndProc(nullptr, WM_LBUTTONUP, 0, MAKELPARAM(735, 635));
         panel.WndProc(nullptr, WM_LBUTTONDOWN, 0, MAKELPARAM(size.rect.left + 8, size.rect.top + 5));
         CHECK_UI(panel.activeSliderId_ == -1 && panel.currentCfg_ == before);
         for (int x = 360; x <= 630; ++x) drag(size, x);
@@ -160,6 +167,17 @@ struct SettingsLayoutTest {
         SendMessageW(panel.inlineEditHwnd_, WM_KEYDOWN, VK_RETURN, 0);
         CHECK_UI(applied.arrowSize == 41 && !panel.inlineEditHwnd_);
         panel.UndoChange();
+
+        // A click outside the open language popup is consumed by the popup
+        // branch; it must also clear the language button's focus ring in the
+        // same click, not leave it for a second click. ACT_LANGUAGE == 6.
+        panel.focusKind_ = Kind::ActionButton;
+        panel.focusId_ = 6;
+        panel.languagePopupOpen_ = true;
+        panel.languagePopupHover_ = -1;
+        panel.WndProc(nullptr, WM_LBUTTONDOWN, 0, MAKELPARAM(735, 635));
+        CHECK_UI(!panel.languagePopupOpen_ && panel.focusKind_ == Kind::None && panel.focusId_ == -1);
+
         panel.Close();
 
         CHECK_UI(find(Kind::ColorSwatch).id != 0);
