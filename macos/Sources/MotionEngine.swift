@@ -108,6 +108,11 @@ final class MotionEngine {
     private var sparks: [Spark] = []
     private static let kMaxSparks = 48
     private static let kFlashDuration: Double = 0.26
+    // Same period as Windows MotionEngine::kAnimationClockPeriodSec: a whole
+    // number of 2*pi cycles for every consumer frequency (1.65, 2.4, 2.5, 2.6,
+    // 2.8, 5.0, 5.4, 7.5), so wrapping keeps the phase continuous. The old
+    // 10000 s wrap made breathing, rainbow and the Fluid trail jump mid-cycle.
+    private static let kAnimationClockPeriodSec: Double = 40.0 * Double.pi
     private let lock = NSLock()
 
     private static func smoothStep(_ e0: Float, _ e1: Float, _ x: Float) -> Float {
@@ -283,7 +288,7 @@ final class MotionEngine {
         lock.lock()
         defer { lock.unlock() }
         var snap = MotionSnapshot()
-        snap.timeSec = Float(now.truncatingRemainder(dividingBy: 10000.0))
+        snap.timeSec = Float(now.truncatingRemainder(dividingBy: MotionEngine.kAnimationClockPeriodSec))
         guard initialized else { return snap }
 
         let starting = morph == 0 && lastMoveSec > lastStepSec

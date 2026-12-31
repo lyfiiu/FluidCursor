@@ -39,7 +39,9 @@ public:
     const std::wstring& LoadedPath() const { return loadedPath_; }
     bool IsAnimated(CursorShape shape) const;
 
-    const SkinFrame* SampleFrame(CursorShape shape, float timeSec) const;
+    // timeSec is the unwrapped wall clock: frames wrap on the skin's own total
+    // duration, so this clock must not be wrapped by the shader animation period.
+    const SkinFrame* SampleFrame(CursorShape shape, double timeSec) const;
 
     // Premultiplied bilinear composite of a skin frame onto a 32bpp BGRA RasterTarget.
     static void CompositeFrame(

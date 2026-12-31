@@ -438,7 +438,14 @@ void MotionEngine::StepInto(
     snap.sparks.clear();
     snap.slash = 0.0f;
     snap.dpiScale = dpiScale;
-    snap.timeSec = static_cast<float>(std::fmod(nowSec, 10000.0));
+    // Wrap at a period that is a whole number of cycles for every consumer
+    // frequency (see kAnimationClockPeriodSec): the old 10000 s wrap left
+    // sin(timeSec*2.4), the rainbow cursor, the Fluid trail and the Wait
+    // spinners mid-cycle and made them jump once every ~2.78 hours.
+    snap.timeSec = static_cast<float>(std::fmod(nowSec, MotionEngine::kAnimationClockPeriodSec));
+    // Custom-skin frames wrap on the skin's own total duration, not on the
+    // shader clock, so keep the unwrapped wall time for them.
+    snap.skinTimeSec = nowSec;
 
     if (!initialized_) {
         snap.headX = 0.0f;

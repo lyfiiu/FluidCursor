@@ -495,7 +495,7 @@ bool CustomSkinManager::IsAnimated(CursorShape shape) const {
     return slot.frames.size() > 1;
 }
 
-const SkinFrame* CustomSkinManager::SampleFrame(CursorShape shape, float timeSec) const {
+const SkinFrame* CustomSkinManager::SampleFrame(CursorShape shape, double timeSec) const {
     if (!loaded_) return nullptr;
     size_t idx = static_cast<size_t>(shape);
     const SkinSlot& slot = (idx < kSlotCount && !slots_[idx].frames.empty()) ? slots_[idx] : fallbackSlot_;
@@ -503,11 +503,12 @@ const SkinFrame* CustomSkinManager::SampleFrame(CursorShape shape, float timeSec
     if (slot.frames.size() == 1 || slot.totalDurationSec <= 1e-4f) {
         return &slot.frames[0];
     }
-    float t = std::fmod(std::max(0.0f, timeSec), slot.totalDurationSec);
+    const double total = static_cast<double>(slot.totalDurationSec);
+    const double t = std::fmod(std::max(0.0, timeSec), total);
     float acc = 0.0f;
     for (const auto& f : slot.frames) {
         acc += f.durationSec;
-        if (t <= acc) return &f;
+        if (t <= static_cast<double>(acc)) return &f;
     }
     return &slot.frames.back();
 }
