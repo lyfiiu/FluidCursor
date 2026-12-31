@@ -167,6 +167,17 @@ struct SettingsLayoutTest {
         SendMessageW(panel.inlineEditHwnd_, WM_KEYDOWN, VK_RETURN, 0);
         CHECK_UI(applied.arrowSize == 41 && !panel.inlineEditHwnd_);
         panel.UndoChange();
+
+        // A click outside the open language popup is consumed by the popup
+        // branch; it must also clear the language button's focus ring in the
+        // same click, not leave it for a second click. ACT_LANGUAGE == 6.
+        panel.focusKind_ = Kind::ActionButton;
+        panel.focusId_ = 6;
+        panel.languagePopupOpen_ = true;
+        panel.languagePopupHover_ = -1;
+        panel.WndProc(nullptr, WM_LBUTTONDOWN, 0, MAKELPARAM(735, 635));
+        CHECK_UI(!panel.languagePopupOpen_ && panel.focusKind_ == Kind::None && panel.focusId_ == -1);
+
         panel.Close();
 
         CHECK_UI(find(Kind::ColorSwatch).id != 0);

@@ -4207,6 +4207,16 @@ LRESULT SettingsUI::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             if (overPopup) return 0;
             CloseLanguagePopup();
+            // This dismissing click is consumed by the popup branch and never
+            // reaches the normal WM_LBUTTONDOWN blank-click path, so clear the
+            // language button's focus ring here too. Otherwise the first
+            // outside click only closed the popup and left the ring behind,
+            // unlike every other button.
+            if (focusKind_ != HitKind::None || focusId_ != -1) {
+                focusKind_ = HitKind::None;
+                focusId_ = -1;
+                RequestRepaint();
+            }
             // Let this click activate the underlying control, not a popup
             // selection made while dismissing it.
         } else if ((msg == WM_RBUTTONDOWN || msg == WM_RBUTTONDBLCLK) && !overPopup) {
