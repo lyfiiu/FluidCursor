@@ -1557,7 +1557,7 @@ void SettingsUI::DrawLivePreviewStage(
             previewRast_.RenderToBuffer(rt, previewSnap_, spec.cfg, sdfCursor, nullptr, invSnap);
 
             if (isCustom && previewSnap_.masterOpacity > 0.01f) {
-                if (const SkinFrame* fr = previewSkin_.SampleFrame(CursorShape::Arrow, static_cast<float>(previewClockSec_))) {
+                if (const SkinFrame* fr = previewSkin_.SampleFrame(CursorShape::Arrow, previewClockSec_)) {
                     const float dpiScale = static_cast<float>(dpi_) / 96.0f;
                     const float targetPx = spec.cfg.arrowSize * dpiScale * previewSnap_.clickScale;
                     const float hx = previewSnap_.headX + spec.cfg.customSkinOffsetX * dpiScale;

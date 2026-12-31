@@ -27,7 +27,13 @@ struct MotionSnapshot {
     float headX = 0.0f;
     float headY = 0.0f;
     float dpiScale = 1.0f;
-    float timeSec = 0.0f; // Continuous shader animation clock (for Wait/AppStarting spinners & Fluid trail)
+    // Shader/breathing animation clock. Wraps at MotionEngine::kAnimationClockPeriodSec,
+    // which is a whole number of cycles for every consumer frequency, so the wrap
+    // frame keeps its phase instead of jumping.
+    float timeSec = 0.0f;
+    // Frame-animated custom skins wrap on their own total duration, so they need
+    // a clock that never wraps (the shader clock wraps every ~125.7 s).
+    double skinTimeSec = 0.0;
 
     // Velocity morph state: 0 = crisp cursor shape, 1 = fully melted into fluid trail
     float morph = 0.0f;
@@ -79,6 +85,12 @@ public:
     static constexpr size_t kMaxSparks = 32;
     // Standard upper-left pointer orientation (-116 deg in screen Y-down coords)
     static constexpr float kRestAngleRad = -2.0245819f;
+    // Period of the shader animation clock (snap.timeSec). 40*pi seconds is the
+    // smallest period that is an integer number of 2*pi cycles for all consumer
+    // frequencies (1.65, 2.4, 2.5, 2.6, 2.8, 5.0, 5.4, 7.5), so wrapping keeps
+    // the phase continuous for the breathing scale, Wait/AppStarting spinners,
+    // the Fluid/iridescent trail and the rainbow cursor.
+    static constexpr double kAnimationClockPeriodSec = 40.0 * 3.14159265358979323846;
 
     MotionEngine();
 

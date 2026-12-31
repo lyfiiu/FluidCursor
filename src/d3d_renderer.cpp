@@ -1250,7 +1250,7 @@ bool D3DRenderer::RenderFrame(
     if (showArrow && cfg.cursorStyle == CursorStyle::CustomSkin && !cfg.customSkinPath.empty()) {
         std::wstring wSkinPath = Utf8ToWideLocal(cfg.customSkinPath);
         if (!wSkinPath.empty() && customSkin_.LoadFromPath(wSkinPath)) {
-            activeSkinFrame = customSkin_.SampleFrame(static_cast<CursorShape>(snap.currShape), snap.timeSec);
+            activeSkinFrame = customSkin_.SampleFrame(static_cast<CursorShape>(snap.currShape), snap.skinTimeSec);
             if (activeSkinFrame) {
                 customSkinActive = true;
                 const float textFactor =
