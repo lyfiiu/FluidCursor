@@ -1856,10 +1856,45 @@ private:
         default:
             if (cmd >= CMD_USER_PRESET_BASE && cmd <= CMD_USER_PRESET_MAX) {
                 const size_t idx = static_cast<size_t>(cmd - CMD_USER_PRESET_BASE);
+                // Applying a preset from the tray replaces the whole current appearance and
+                // saves it, then SyncSettingsWindow() -> SyncFromState() -> AdoptConfig()
+                // clears the Settings Undo history (the Undo button lives in Settings).
+                // That makes this path impossible to undo, unlike the same command in the
+                // Settings "My presets" menu, so ask before doing it. The row is named the
+                // same way as the tray menu entry built in tray_ui.cpp.
+                std::string slotName;
+                std::wstring presetName;
+                bool canApply = false;
+                {
+                    std::lock_guard<std::mutex> lk(configMutex_);
+                    const AppConfig& cur = configMgr_->Get();
+                    if (idx < cur.userPresets.size() && cur.userPresets[idx].valid) {
+                        canApply = true;
+                        slotName = cur.userPresets[idx].name;
+                        presetName = Utf8ToWideStr(slotName);
+                        if (presetName.empty())
+                            presetName = std::wstring(fc::i18n::Tr(L"My preset")) + L" " + std::to_wstring(idx + 1);
+                    }
+                }
+                if (canApply) {
+                    const std::wstring prompt =
+                        std::wstring(fc::i18n::Tr(L"Apply this saved preset? This replaces the current settings and clears the Undo history.")) +
+                        L"\n\n" + presetName;
+                    const HWND owner = settingsUI_.IsOpen() ? settingsUI_.Handle() : hostHwnd_;
+                    if (MessageBoxW(owner, prompt.c_str(), fc::i18n::Tr(L"Apply preset"),
+                                    MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDYES) {
+                        break;
+                    }
+                }
                 bool applied = false;
                 {
                     std::lock_guard<std::mutex> lk(configMutex_);
-                    applied = configMgr_->Mutable().ApplyUserPreset(idx);
+                    const AppConfig& cur = configMgr_->Get();
+                    // config.json can hot-reload while the prompt is open; apply only if the
+                    // same preset still sits in this slot.
+                    applied = canApply && idx < cur.userPresets.size() && cur.userPresets[idx].valid &&
+                              cur.userPresets[idx].name == slotName &&
+                              configMgr_->Mutable().ApplyUserPreset(idx);
                     if (applied) {
                         configMgr_->Save();
                         cfgForTray = configMgr_->Get();

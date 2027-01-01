@@ -359,6 +359,11 @@
   "+ Save current as new preset...": "+ Save current as new preset...",
   "Save preset": "Save preset",
   "Enter preset name": "Enter preset name",
+  "A saved preset with this name already exists. Overwrite it with the current settings?": "A saved preset with this name already exists. Overwrite it with the current settings?",
+  "Delete this saved preset?": "Delete this saved preset?",
+  "Delete preset": "Delete preset",
+  "Apply this saved preset? This replaces the current settings and clears the Undo history.": "Apply this saved preset? This replaces the current settings and clears the Undo history.",
+  "Apply preset": "Apply preset",
   "Save": "Save",
   "Cancel": "Cancel"
 }

@@ -359,6 +359,11 @@
   "+ Save current as new preset...": "+ Nouveau préréglage...",
   "Save preset": "Enregistrer le préréglage",
   "Enter preset name": "Nom du préréglage",
+  "A saved preset with this name already exists. Overwrite it with the current settings?": "Un préréglage enregistré porte déjà ce nom. Le remplacer par les paramètres actuels ?",
+  "Delete this saved preset?": "Supprimer ce préréglage enregistré ?",
+  "Delete preset": "Supprimer le préréglage",
+  "Apply this saved preset? This replaces the current settings and clears the Undo history.": "Appliquer ce préréglage enregistré ? Il remplace les paramètres actuels et efface l'historique d'annulation.",
+  "Apply preset": "Appliquer le préréglage",
   "Save": "Enregistrer",
   "Cancel": "Annuler"
 }
