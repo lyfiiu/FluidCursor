@@ -164,6 +164,10 @@ struct SavedProfile {
     float customSkinOffsetY = 0.0f;
 };
 
+// Hard cap on named user presets (settings_ui.cpp disables "+ Save current as new preset..." at the
+// cap; SaveOrUpdateUserPreset() also refuses to append beyond it and returns -1).
+inline constexpr size_t kMaxUserPresets = 20;
+
 struct AppConfig {
     bool operator==(const AppConfig&) const = default;
     void RestoreDefaults();
@@ -249,6 +253,8 @@ struct AppConfig {
     bool ApplySavedProfile();
     void ClearSavedProfile();
     int FindMatchingUserPreset() const;
+    // Returns the index of the saved/updated preset, or -1 when a NEW name cannot be added because
+    // the list is already at kMaxUserPresets (existing presets are never overwritten in that case).
     int SaveOrUpdateUserPreset(const std::string& name);
     bool ApplyUserPreset(size_t index);
     bool DeleteUserPreset(size_t index);
