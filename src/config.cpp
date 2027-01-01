@@ -666,6 +666,46 @@ AppConfig MakePresetTemplate(ThemePreset p) {
     return t;
 }
 
+// Pre-v2.6 configs carry no "basePreset" and still store the built-in colours of their own version
+// (Mist accent "#4B5568", Pure "#7C5CFF"/"#67E8F9", Obsidian and Invert "#1E222B"/"#FFFFFF"/
+// "#3D4454"). ResolveTheme() has always rendered the current template, so upgrading without this
+// migration leaves the values one hex away from the template: DetectMatchingPreset() reports Custom
+// and the tray label degrades to "<preset> · Edited" while the colours visibly jump.
+// Only an exact match with the old default is rewritten, so a colour the user picked is never lost.
+struct LegacyPresetHexes {
+    ThemePreset preset;
+    const char* color;
+    const char* accent;
+    const char* trail;
+};
+
+bool MigrateLegacyPresetHexes(ThemePreset identity, std::string& color, std::string& accent,
+                              std::string& trail) {
+    static constexpr LegacyPresetHexes kLegacy[] = {
+        {ThemePreset::Mist,     "#E3E8F2", "#4B5568", "#A8B2C2"},
+        {ThemePreset::Skydive,  "#F2FAFF", "#47A3FA", "#B8E3FF"},
+        {ThemePreset::Pure,     "#F5F3FF", "#7C5CFF", "#67E8F9"},
+        {ThemePreset::Obsidian, "#1E222B", "#FFFFFF", "#3D4454"},
+        {ThemePreset::Invert,   "#1E222B", "#FFFFFF", "#3D4454"},
+    };
+    if (identity == ThemePreset::Custom) return false;
+    const AppConfig current = MakePresetTemplate(identity);
+    for (const auto& legacy : kLegacy) {
+        if (legacy.preset != identity) continue;
+        bool changed = false;
+        auto migrate = [&](std::string& value, const char* oldHex, const std::string& newHex) {
+            if (SameHex(value, newHex) || !SameHex(value, oldHex)) return;
+            value = newHex;
+            changed = true;
+        };
+        migrate(color, legacy.color, current.customColorHex);
+        migrate(accent, legacy.accent, current.customAccentHex);
+        migrate(trail, legacy.trail, current.customTrailHex);
+        return changed;
+    }
+    return false;
+}
+
 // Both built-ins and personal profiles carry the same visual and motion settings.
 // A built-in look must not forget an imported skin or the user's hotspot.
 template <class Target, class Source>
@@ -1559,17 +1599,14 @@ bool ConfigManager::Load() {
         cand.customShadowHex.clear();
     }
 
-    // Seamless migration of legacy pre-v2.5.3 configs:
-    // Old Invert configs stored customTrailColor="#3D4454" / customColor="#1E222B" while ResolveTheme()
-    // ignored them and rendered "#EBF2FF" / "#2E3645". Migrate those exact defaults so visuals never jump!
-    if (!hasBasePreset && cand.preset == ThemePreset::Invert) {
-        if (hasCustomColor && SameHex(cand.customColorHex, "#1E222B")) {
-            cand.customColorHex = "#2E3645";
-        }
-        if (hasCustomTrail && SameHex(cand.customTrailHex, "#3D4454")) {
-            cand.customTrailHex = "#EBF2FF";
-        }
-    }
+    // Seamless migration of the legacy built-in colours (see MigrateLegacyPresetHexes) so an upgrade
+    // never changes the rendered look. This is not limited to pre-v2.6 files: v2.6/v2.7 already wrote
+    // "basePreset" but only migrated the Invert pair (and only when the key was absent), so a config
+    // upgraded and re-saved by those versions still carries the v2.5.x colours. The identity is the
+    // stored base preset; older files fall back to the stored preset. MigrateLegacyPresetHexes() is a
+    // no-op for Custom, and only exact matches with an old default are rewritten.
+    MigrateLegacyPresetHexes(hasBasePreset ? cand.basePreset : cand.preset,
+                             cand.customColorHex, cand.customAccentHex, cand.customTrailHex);
     if (cand.preset != ThemePreset::Custom && (!hasCustomColor || !hasCustomAccent || !hasCustomTrail || cand.customTrailHex.empty())) {
         const AppConfig tpl = MakePresetTemplate(cand.preset);
         if (!hasCustomColor)  cand.customColorHex  = tpl.customColorHex;
@@ -1580,9 +1617,13 @@ bool ConfigManager::Load() {
     // A profile object is valid only when it actually carries at least one known appearance field
     // with a readable value. `{}`, `{"name":"x"}`, `{"valid":true}` or objects with only unknown
     // keys are ignored instead of becoming a valid "all defaults" profile.
-    auto parseProfileObj = [&](const JsonValue& spObj, bool& sawAppearanceField) -> SavedProfile {
+    // `fallbackIdentity` is used for records that carry no "basePreset" of their own (pre-v2.6
+    // files): such a record is a snapshot of the file's preset, so that preset is its legacy identity.
+    auto parseProfileObj = [&](const JsonValue& spObj, bool& sawAppearanceField,
+                               ThemePreset fallbackIdentity) -> SavedProfile {
         SavedProfile sp{};
         sawAppearanceField = false;
+        bool hasProfileBasePreset = false;
         std::string spStr;
         // A non-empty name is a bookkeeping attribute, not an appearance: keep it, but it alone
         // does not make the profile valid.
@@ -1592,6 +1633,7 @@ bool ConfigManager::Load() {
             if (TryParsePresetKey(spStr, bp)) {
                 sp.basePreset = (bp != ThemePreset::Custom) ? bp : ThemePreset::Invert;
                 sawAppearanceField = true;
+                hasProfileBasePreset = true;
             }
         }
         if (GetJsonString(spObj, "cursorStyle", spStr)) {
@@ -1658,6 +1700,9 @@ bool ConfigManager::Load() {
         sawAppearanceField |= GetJsonFloat(spObj, "customSkinOffsetX", sp.customSkinOffsetX);
         sawAppearanceField |= GetJsonFloat(spObj, "customSkinOffsetY", sp.customSkinOffsetY);
         sp.valid = sawAppearanceField;
+        // Same migration as the root config, per record and against its own base preset.
+        MigrateLegacyPresetHexes(hasProfileBasePreset ? sp.basePreset : fallbackIdentity,
+                                 sp.customColorHex, sp.customAccentHex, sp.customTrailHex);
         return sp;
     };
 
@@ -1669,7 +1714,7 @@ bool ConfigManager::Load() {
     cand.savedProfile = SavedProfile{};
     if (hasSavedProfileObj) {
         bool savedHasFields = false;
-        cand.savedProfile = parseProfileObj(*spNode, savedHasFields);
+        cand.savedProfile = parseProfileObj(*spNode, savedHasFields, cand.preset);
     }
     cand.userPresets.clear();
     if (hasUserPresetsArr) {
@@ -1677,7 +1722,7 @@ bool ConfigManager::Load() {
             if (elem.type != JsonValue::Type::Object) continue;
             if (cand.userPresets.size() >= kMaxUserPresets) break;
             bool elemHasFields = false;
-            SavedProfile sp = parseProfileObj(elem, elemHasFields);
+            SavedProfile sp = parseProfileObj(elem, elemHasFields, cand.preset);
             // Empty / name-only entries are not presets: drop them instead of counting them.
             if (!sp.valid) continue;
             if (sp.name.empty()) {
@@ -1709,11 +1754,11 @@ bool ConfigManager::Load() {
     cand.hideSystemArrow = true;
     cand.directionalRecovery = true;
     ClampConfig(cand);
-    // Older partial configs use the explicit preset as their identity.
-    // The UI separately detects edits without replacing that legacy value.
-    if (!hasPreset) {
-        cand.SyncPresetFromValues();
-    }
+    // The stored values are the identity, never the stored label: a hand-edited or legacy file whose
+    // "preset" disagrees with its fields must not keep that stale label forever, otherwise the tray
+    // shows a preset the user is not actually using. SyncPresetFromValues() keeps basePreset when the
+    // result is Custom, which is what the "<base> · Edited" label renders.
+    cand.SyncPresetFromValues();
 
     config_ = std::move(cand);
     unknownTopFields_ = std::move(unknowns);

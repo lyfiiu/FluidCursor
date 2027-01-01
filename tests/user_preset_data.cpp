@@ -298,7 +298,11 @@ int main() {
             "\"capsLockIndicatorPos\":\"cursor\",\"invertMode\":\"bw\"}");
         fc::ConfigManager m2(p2);
         CHECK(m2.Load());
-        CHECK(m2.Get().preset == fc::ThemePreset::Skydive);
+        // The stored values win over the stored label: dot/neon/spin/BW is not the Skydive template,
+        // so Load() reports Custom while keeping the file's base preset for the "· Edited" label.
+        CHECK(m2.Get().preset == fc::ThemePreset::Custom);
+        CHECK(m2.Get().basePreset == fc::ThemePreset::Skydive);
+        CHECK(m2.Get().preset == m2.Get().DetectMatchingPreset());
         CHECK(m2.Get().cursorStyle == fc::CursorStyle::Dot);
         CHECK(m2.Get().trailStyle == fc::TrailStyle::Neon);
         CHECK(m2.Get().morphAnimation == fc::MorphAnimStyle::Spin);

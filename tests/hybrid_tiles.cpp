@@ -24,9 +24,16 @@ void CheckSettings() {
         Check(false, "temporary config");
         return;
     }
+    // A partial pre-v2.6 file: only the label and one field. trailWidth 9.25 is not the Skydive
+    // template value (11.0), so after Load() re-derives the identity from the stored values the
+    // preset is Custom while the legacy base preset (and the edited field) are preserved.
     { std::ofstream file(path); file << "{\"preset\":\"skydive\", \"trailWidth\":9.25}"; }
     ConfigManager legacy(path);
     Check(legacy.Load() && legacy.Get().cpuRendering && legacy.Get().gpuAcceleration, "legacy defaults");
+    Check(legacy.Get().preset == ThemePreset::Custom &&
+          legacy.Get().basePreset == ThemePreset::Skydive &&
+          legacy.Get().preset == legacy.Get().DetectMatchingPreset(),
+          "stale preset label is re-derived from the stored values");
     for (bool cpu : {false, true}) for (bool gpu : {false, true}) {
         AppConfig cfg = legacy.Get();
         cfg.cpuRendering = cpu;
@@ -35,7 +42,7 @@ void CheckSettings() {
         ConfigManager loaded(path);
         Check(loaded.Load() && loaded.Get().cpuRendering == (cpu || !gpu) &&
               loaded.Get().gpuAcceleration == gpu && loaded.Get().trailWidth == 9.25f &&
-              loaded.Get().preset == ThemePreset::Skydive, "toggle persistence and safe both-off recovery");
+              loaded.Get().preset == ThemePreset::Custom, "toggle persistence and safe both-off recovery");
     }
     DeleteFileW(path);
 }
