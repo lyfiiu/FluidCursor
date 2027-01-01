@@ -186,11 +186,25 @@ struct SettingsLayoutTest {
         const int afterColor = saves;
         panel.HandleClick(find(Kind::ColorModeSeg));
         CHECK_UI(saves == afterColor);
-        auto external = applied;
+        // An external replace (tray preset, config.json hot-reload) must not
+        // wipe the Undo stack: the state committed before it becomes one more
+        // Undo step, so the user can still go back after the sync.
+        panel.currentCfg_.arrowSize = panel.currentCfg_.arrowSize == 30.0f ? 31.0f : 30.0f;
+        panel.NotifyConfigChanged(true, true);
+        const size_t historyBeforeAdopt = panel.history_.size();
+        const AppConfig committedBeforeAdopt = panel.committedCfg_;
+        CHECK_UI(historyBeforeAdopt > 0);
+        auto external = panel.currentCfg_;
         external.sparkParticles = true;
         external.SyncPresetFromValues();
+        CHECK_UI(external != committedBeforeAdopt);
         panel.AdoptConfig(external);
-        CHECK_UI(panel.history_.empty());
+        CHECK_UI(panel.history_.size() == historyBeforeAdopt + 1);
+        CHECK_UI(panel.history_.back() == committedBeforeAdopt);
+        CHECK_UI(panel.committedCfg_ == external && panel.currentCfg_ == external);
+        panel.UndoChange();
+        CHECK_UI(panel.currentCfg_ == committedBeforeAdopt && panel.history_.size() == historyBeforeAdopt);
+        panel.AdoptConfig(external); // re-apply the external state for the rest of the test
         page(1);
         const auto toggle = find(Kind::ToggleSwitch);
         panel.HandleClick(toggle);
@@ -221,13 +235,24 @@ struct SettingsLayoutTest {
         drag(find(Kind::Slider, 4), 630);
         release(630);
         CHECK_UI(applied.autoHideDelaySec == 300);
+        // Undo must be unavailable while a slider drag owns the mouse: the
+        // button's enabled state has to match UndoChange()'s own guard.
+        const Item undoButton{Kind::ActionButton, 12}; // ACT_UNDO_PROFILE
+        const AppConfig committedBeforeDrag = panel.committedCfg_;
         drag(speed, 500);
+        CHECK_UI(panel.activeSliderId_ >= 0 && !panel.history_.empty());
+        CHECK_UI(!panel.IsItemEnabled(undoButton));
         external = before;
         external.disabledProcesses = {"Editor.exe"};
         panel.AdoptConfig(external);
-        release(500);
-        panel.UndoChange();
         CHECK_UI(panel.activeSliderId_ == -1 && panel.currentCfg_ == external);
+        CHECK_UI(panel.IsItemEnabled(undoButton));
+        release(500);
+        CHECK_UI(panel.currentCfg_ == external);
+        // The state committed before the drag is what Undo restores, not the
+        // half-dragged preview value.
+        panel.UndoChange();
+        CHECK_UI(panel.currentCfg_ == committedBeforeDrag);
 
         // Small work areas: all fixed actions are visible. Tab skips disabled
         // controls and brings the focused row into view below the preview.
