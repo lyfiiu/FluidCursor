@@ -463,11 +463,14 @@ constexpr SpecialKeyEntry kSpecialKeys[] = {
     { VK_OEM_3,  "`",        "`",        "tilde" }
 };
 
-InvertMode ParseInvertModeKey(const std::string& raw) {
+// Strict enum parsing: returns false for any string the config format never wrote, so Load() can
+// ignore an unknown key instead of silently substituting a different enum member.
+bool TryParseInvertModeKey(const std::string& raw, InvertMode& out) {
     std::string k = ToLower(Trim(raw));
-    if (k == "bw" || k == "monochrome" || k == "blackwhite" || k == "mono") return InvertMode::BW;
-    if (k == "color" || k == "rgb" || k == "full" || k == "on" || k == "true") return InvertMode::Color;
-    return InvertMode::Off;
+    if (k == "off" || k == "false" || k == "none") { out = InvertMode::Off; return true; }
+    if (k == "bw" || k == "monochrome" || k == "blackwhite" || k == "mono") { out = InvertMode::BW; return true; }
+    if (k == "color" || k == "rgb" || k == "full" || k == "on" || k == "true") { out = InvertMode::Color; return true; }
+    return false;
 }
 
 const char* InvertModeKeyName(InvertMode m) {
@@ -478,12 +481,31 @@ const char* InvertModeKeyName(InvertMode m) {
     }
 }
 
+// Exact stored-hex comparison used for preset/profile identity: requires a 6- or 8-digit hex
+// literal (no 3-digit shorthand) and compares every 8-bit channel, including alpha. A 6-digit
+// colour is opaque (alpha 0xFF); "#47A3FA00" therefore differs from "#47A3FA".
+bool ParseHexRGBAExact(const std::string& raw, int& r, int& g, int& b, int& a) {
+    std::string s = Trim(raw);
+    if (!s.empty() && s[0] == '#') s.erase(s.begin());
+    if (s.size() != 6 && s.size() != 8) return false;
+    int d[8];
+    for (size_t i = 0; i < s.size(); ++i) {
+        d[i] = HexVal(s[i]);
+        if (d[i] < 0) return false;
+    }
+    r = (d[0] << 4) | d[1];
+    g = (d[2] << 4) | d[3];
+    b = (d[4] << 4) | d[5];
+    a = (s.size() == 8) ? ((d[6] << 4) | d[7]) : 0xFF;
+    return true;
+}
+
 bool SameHex(const std::string& a, const std::string& b) {
-    float ar = 0, ag = 0, ab = 0, br = 0, bg = 0, bb = 0;
-    if (!ParseHexRGB(a, ar, ag, ab) || !ParseHexRGB(b, br, bg, bb)) {
+    int ar = 0, ag = 0, ab = 0, aa = 0, br = 0, bg = 0, bb = 0, ba = 0;
+    if (!ParseHexRGBAExact(a, ar, ag, ab, aa) || !ParseHexRGBAExact(b, br, bg, bb, ba)) {
         return ToLower(Trim(a)) == ToLower(Trim(b));
     }
-    return ar == br && ag == bg && ab == bb; // Each channel comes from an 8-bit integer.
+    return ar == br && ag == bg && ab == bb && aa == ba;
 }
 
 // Allow floating point round-off, but distinguish even a single slider step.
@@ -780,14 +802,23 @@ std::string PresetKeyName(ThemePreset preset) {
     return "mist";
 }
 
-ThemePreset ParsePresetKey(const std::string& key) {
+namespace {
+bool TryParsePresetKey(const std::string& key, ThemePreset& out) {
     std::string k = ToLower(Trim(key));
-    if (k == "skydive") return ThemePreset::Skydive;
-    if (k == "obsidian") return ThemePreset::Obsidian;
-    if (k == "pure" || k == "fluid" || k == "neon") return ThemePreset::Pure;
-    if (k == "invert" || k == "adaptive") return ThemePreset::Invert;
-    if (k == "custom") return ThemePreset::Custom;
-    return ThemePreset::Mist;
+    if (k == "mist") { out = ThemePreset::Mist; return true; }
+    if (k == "skydive") { out = ThemePreset::Skydive; return true; }
+    if (k == "obsidian") { out = ThemePreset::Obsidian; return true; }
+    if (k == "pure" || k == "fluid" || k == "neon") { out = ThemePreset::Pure; return true; }
+    if (k == "invert" || k == "adaptive") { out = ThemePreset::Invert; return true; }
+    if (k == "custom") { out = ThemePreset::Custom; return true; }
+    return false;
+}
+} // namespace
+
+ThemePreset ParsePresetKey(const std::string& key) {
+    ThemePreset p = ThemePreset::Mist;
+    TryParsePresetKey(key, p);
+    return p;
 }
 
 const wchar_t* CursorStyleDisplayName(CursorStyle style) {
@@ -818,16 +849,25 @@ std::string CursorStyleKeyName(CursorStyle style) {
     return "skydive";
 }
 
-CursorStyle ParseCursorStyleKey(const std::string& key) {
+namespace {
+bool TryParseCursorStyleKey(const std::string& key, CursorStyle& out) {
     std::string k = ToLower(Trim(key));
-    if (k == "classic") return CursorStyle::Classic;
-    if (k == "osu") return CursorStyle::Osu;
-    if (k == "dot") return CursorStyle::Dot;
-    if (k == "paperplane" || k == "paper_plane" || k == "plane") return CursorStyle::PaperPlane;
-    if (k == "lightning" || k == "bolt" || k == "flash") return CursorStyle::Lightning;
-    if (k == "native" || k == "system") return CursorStyle::Native;
-    if (k == "customskin" || k == "custom_skin" || k == "skin") return CursorStyle::CustomSkin;
-    return CursorStyle::Skydive;
+    if (k == "skydive") { out = CursorStyle::Skydive; return true; }
+    if (k == "classic") { out = CursorStyle::Classic; return true; }
+    if (k == "osu") { out = CursorStyle::Osu; return true; }
+    if (k == "dot") { out = CursorStyle::Dot; return true; }
+    if (k == "paperplane" || k == "paper_plane" || k == "plane") { out = CursorStyle::PaperPlane; return true; }
+    if (k == "lightning" || k == "bolt" || k == "flash") { out = CursorStyle::Lightning; return true; }
+    if (k == "native" || k == "system") { out = CursorStyle::Native; return true; }
+    if (k == "customskin" || k == "custom_skin" || k == "skin") { out = CursorStyle::CustomSkin; return true; }
+    return false;
+}
+} // namespace
+
+CursorStyle ParseCursorStyleKey(const std::string& key) {
+    CursorStyle s = CursorStyle::Skydive;
+    TryParseCursorStyleKey(key, s);
+    return s;
 }
 
 const wchar_t* TrailStyleDisplayName(TrailStyle style) {
@@ -852,13 +892,22 @@ std::string TrailStyleKeyName(TrailStyle style) {
     return "comet";
 }
 
-TrailStyle ParseTrailStyleKey(const std::string& key) {
+namespace {
+bool TryParseTrailStyleKey(const std::string& key, TrailStyle& out) {
     std::string k = ToLower(Trim(key));
-    if (k == "neon") return TrailStyle::Neon;
-    if (k == "beads" || k == "osu") return TrailStyle::Beads;
-    if (k == "minimal") return TrailStyle::Minimal;
-    if (k == "fluid") return TrailStyle::Fluid;
-    return TrailStyle::Comet;
+    if (k == "comet") { out = TrailStyle::Comet; return true; }
+    if (k == "neon") { out = TrailStyle::Neon; return true; }
+    if (k == "beads" || k == "osu") { out = TrailStyle::Beads; return true; }
+    if (k == "minimal") { out = TrailStyle::Minimal; return true; }
+    if (k == "fluid") { out = TrailStyle::Fluid; return true; }
+    return false;
+}
+} // namespace
+
+TrailStyle ParseTrailStyleKey(const std::string& key) {
+    TrailStyle s = TrailStyle::Comet;
+    TryParseTrailStyleKey(key, s);
+    return s;
 }
 
 const wchar_t* MorphAnimStyleDisplayName(MorphAnimStyle style) {
@@ -877,10 +926,19 @@ std::string MorphAnimStyleKeyName(MorphAnimStyle style) {
     return "grow";
 }
 
-MorphAnimStyle ParseMorphAnimStyleKey(const std::string& key) {
+namespace {
+bool TryParseMorphAnimStyleKey(const std::string& key, MorphAnimStyle& out) {
     std::string k = ToLower(Trim(key));
-    if (k == "spin" || k == "rotate" || k == "classic") return MorphAnimStyle::Spin;
-    return MorphAnimStyle::Grow;
+    if (k == "grow" || k == "stretch") { out = MorphAnimStyle::Grow; return true; }
+    if (k == "spin" || k == "rotate" || k == "classic") { out = MorphAnimStyle::Spin; return true; }
+    return false;
+}
+} // namespace
+
+MorphAnimStyle ParseMorphAnimStyleKey(const std::string& key) {
+    MorphAnimStyle s = MorphAnimStyle::Grow;
+    TryParseMorphAnimStyleKey(key, s);
+    return s;
 }
 
 const wchar_t* CapsLockPosDisplayName(CapsLockPos pos) {
@@ -899,11 +957,20 @@ std::string CapsLockPosKeyName(CapsLockPos pos) {
     }
 }
 
-CapsLockPos ParseCapsLockPosKey(const std::string& key) {
+namespace {
+bool TryParseCapsLockPosKey(const std::string& key, CapsLockPos& out) {
     std::string k = ToLower(Trim(key));
-    if (k == "corner" || k == "bottom-right" || k == "bottomright") return CapsLockPos::Corner;
-    if (k == "cursor" || k == "follow" || k == "pointer") return CapsLockPos::Cursor;
-    return CapsLockPos::BottomCenter;
+    if (k == "bottom-center" || k == "bottomcenter" || k == "bottom_center") { out = CapsLockPos::BottomCenter; return true; }
+    if (k == "corner" || k == "bottom-right" || k == "bottomright") { out = CapsLockPos::Corner; return true; }
+    if (k == "cursor" || k == "follow" || k == "pointer") { out = CapsLockPos::Cursor; return true; }
+    return false;
+}
+} // namespace
+
+CapsLockPos ParseCapsLockPosKey(const std::string& key) {
+    CapsLockPos p = CapsLockPos::BottomCenter;
+    TryParseCapsLockPosKey(key, p);
+    return p;
 }
 
 ThemeColors AppConfig::ResolveTheme() const {
@@ -1149,7 +1216,11 @@ void AppConfig::SaveCurrentToProfile() {
 bool AppConfig::ApplySavedProfile() {
     if (!savedProfile.valid) return false;
     CopyAppearance(*this, savedProfile, true);
-    SyncPresetFromValues();
+    // N3 (legacy single-profile path): re-derive the display label only. SyncPresetFromValues()
+    // would rewrite basePreset to the detected template, making CurrentProfile() != savedProfile
+    // immediately after a successful apply. Keeping the profile's own basePreset preserves
+    // "ApplySavedProfile() && CurrentProfile() == savedProfile" (tests/config_and_skin.cpp).
+    preset = DetectMatchingPreset();
     return true;
 }
 
@@ -1184,9 +1255,10 @@ int AppConfig::SaveOrUpdateUserPreset(const std::string& rawName) {
             return static_cast<int>(i);
         }
     }
-    if (userPresets.size() >= 20) {
-        userPresets.back() = p;
-        return static_cast<int>(userPresets.size() - 1);
+    if (userPresets.size() >= kMaxUserPresets) {
+        // The list is full and this is a NEW name: refuse instead of silently overwriting an
+        // existing preset. Nothing is modified; -1 tells the caller the save did not happen.
+        return -1;
     }
     userPresets.push_back(std::move(p));
     if (userPresets.size() == 1) savedProfile = userPresets[0];
@@ -1196,7 +1268,12 @@ int AppConfig::SaveOrUpdateUserPreset(const std::string& rawName) {
 bool AppConfig::ApplyUserPreset(size_t index) {
     if (index >= userPresets.size() || !userPresets[index].valid) return false;
     CopyAppearance(*this, userPresets[index], true);
-    SyncPresetFromValues();
+    // N3: apply must stay self-consistent. SyncPresetFromValues() would overwrite basePreset with
+    // the detected built-in template whenever the fields happen to match one, so a preset saved
+    // with basePreset=Mist but Skydive fields would stop matching itself the moment it is applied
+    // (FindMatchingUserPreset() == -1). Re-derive only the display label and keep the record's
+    // own basePreset, which is what ProfileMatchesAppearance() compares.
+    preset = DetectMatchingPreset();
     return true;
 }
 
@@ -1303,26 +1380,30 @@ bool ConfigManager::Load() {
 
     const bool hasPreset = GetJsonString(root, "preset", sVal);
     if (hasPreset) {
-        cand.preset = ParsePresetKey(sVal);
+        ThemePreset parsed = ThemePreset::Invert;
+        if (TryParsePresetKey(sVal, parsed)) cand.preset = parsed;
     }
     std::string baseStr;
     const bool hasBasePreset = GetJsonString(root, "basePreset", baseStr);
     if (hasBasePreset) {
-        ThemePreset bp = ParsePresetKey(baseStr);
-        cand.basePreset = (bp != ThemePreset::Custom) ? bp : ThemePreset::Invert;
+        ThemePreset bp = ThemePreset::Invert;
+        if (TryParsePresetKey(baseStr, bp) && bp != ThemePreset::Custom) cand.basePreset = bp;
     } else if (hasPreset && cand.preset != ThemePreset::Custom) {
         cand.basePreset = cand.preset;
     }
 
     if (GetJsonString(root, "cursorStyle", sVal)) {
-        cand.cursorStyle = ParseCursorStyleKey(sVal);
+        CursorStyle parsed = CursorStyle::Skydive;
+        if (TryParseCursorStyleKey(sVal, parsed)) cand.cursorStyle = parsed;
     }
     if (GetJsonString(root, "trailStyle", sVal)) {
-        cand.trailStyle = ParseTrailStyleKey(sVal);
+        TrailStyle parsed = TrailStyle::Minimal;
+        if (TryParseTrailStyleKey(sVal, parsed)) cand.trailStyle = parsed;
     }
     if (GetJsonString(root, "morphAnimation", sVal) ||
         GetJsonString(root, "recoveryStyle", sVal)) {
-        cand.morphAnimation = ParseMorphAnimStyleKey(sVal);
+        MorphAnimStyle parsed = MorphAnimStyle::Spin;
+        if (TryParseMorphAnimStyleKey(sVal, parsed)) cand.morphAnimation = parsed;
     } else {
         bool legacyKeepOrient = true;
         if (GetJsonBool(root, "keepArrowOrientation", legacyKeepOrient)) {
@@ -1353,8 +1434,10 @@ bool ConfigManager::Load() {
         cand.realInvertCursor = (cand.preset == ThemePreset::Invert);
     }
     std::string invertModeStr;
-    if (GetJsonString(root, "invertMode", invertModeStr)) {
-        cand.invertMode = ParseInvertModeKey(invertModeStr);
+    // An unknown enum string is treated exactly as if the key were absent.
+    InvertMode parsedInvert = InvertMode::Off;
+    if (GetJsonString(root, "invertMode", invertModeStr) && TryParseInvertModeKey(invertModeStr, parsedInvert)) {
+        cand.invertMode = parsedInvert;
         cand.realInvertCursor = (cand.invertMode != InvertMode::Off);
     } else {
         cand.invertMode = cand.realInvertCursor ? InvertMode::Color : InvertMode::Off;
@@ -1382,7 +1465,8 @@ bool ConfigManager::Load() {
     GetJsonBool(root, "hideTrayIcon", cand.hideTrayIcon);
     GetJsonBool(root, "capsLockIndicator", cand.capsLockIndicator);
     if (GetJsonString(root, "capsLockIndicatorPos", sVal)) {
-        cand.capsLockIndicatorPos = ParseCapsLockPosKey(sVal);
+        CapsLockPos parsed = CapsLockPos::BottomCenter;
+        if (TryParseCapsLockPosKey(sVal, parsed)) cand.capsLockIndicatorPos = parsed;
     }
     GetJsonFloat(root, "glowStrength", cand.glowStrength);
     GetJsonFloat(root, "glowWidth", cand.glowWidth);
@@ -1420,84 +1504,121 @@ bool ConfigManager::Load() {
         if (!hasCustomTrail || cand.customTrailHex.empty()) cand.customTrailHex = tpl.customTrailHex;
     }
 
-    auto parseProfileObj = [&](const JsonValue& spObj) -> SavedProfile {
+    // A profile object is valid only when it actually carries at least one known appearance field
+    // with a readable value. `{}`, `{"name":"x"}`, `{"valid":true}` or objects with only unknown
+    // keys are ignored instead of becoming a valid "all defaults" profile.
+    auto parseProfileObj = [&](const JsonValue& spObj, bool& sawAppearanceField) -> SavedProfile {
         SavedProfile sp{};
-        sp.valid = true;
+        sawAppearanceField = false;
         std::string spStr;
-        GetJsonString(spObj, "name", sp.name);
+        // A non-empty name is a bookkeeping attribute, not an appearance: keep it, but it alone
+        // does not make the profile valid.
+        if (!GetJsonString(spObj, "name", sp.name)) sp.name.clear();
         if (GetJsonString(spObj, "basePreset", spStr)) {
-            ThemePreset bp = ParsePresetKey(spStr);
-            sp.basePreset = (bp != ThemePreset::Custom) ? bp : ThemePreset::Invert;
+            ThemePreset bp = ThemePreset::Invert;
+            if (TryParsePresetKey(spStr, bp)) {
+                sp.basePreset = (bp != ThemePreset::Custom) ? bp : ThemePreset::Invert;
+                sawAppearanceField = true;
+            }
         }
-        if (GetJsonString(spObj, "cursorStyle", spStr)) sp.cursorStyle = ParseCursorStyleKey(spStr);
-        if (GetJsonString(spObj, "trailStyle", spStr)) sp.trailStyle = ParseTrailStyleKey(spStr);
-        if (GetJsonString(spObj, "morphAnimation", spStr)) sp.morphAnimation = ParseMorphAnimStyleKey(spStr);
-        GetJsonBool(spObj, "enableTrail", sp.enableTrail);
-        GetJsonBool(spObj, "enableMorph", sp.enableMorph);
-        GetJsonBool(spObj, "realInvertCursor", sp.realInvertCursor);
-        if (GetJsonString(spObj, "invertMode", spStr)) {
-            sp.invertMode = ParseInvertModeKey(spStr);
+        if (GetJsonString(spObj, "cursorStyle", spStr)) {
+            CursorStyle v = CursorStyle::Skydive;
+            if (TryParseCursorStyleKey(spStr, v)) { sp.cursorStyle = v; sawAppearanceField = true; }
+        }
+        if (GetJsonString(spObj, "trailStyle", spStr)) {
+            TrailStyle v = TrailStyle::Minimal;
+            if (TryParseTrailStyleKey(spStr, v)) { sp.trailStyle = v; sawAppearanceField = true; }
+        }
+        if (GetJsonString(spObj, "morphAnimation", spStr)) {
+            MorphAnimStyle v = MorphAnimStyle::Spin;
+            if (TryParseMorphAnimStyleKey(spStr, v)) { sp.morphAnimation = v; sawAppearanceField = true; }
+        }
+        sawAppearanceField |= GetJsonBool(spObj, "enableTrail", sp.enableTrail);
+        sawAppearanceField |= GetJsonBool(spObj, "enableMorph", sp.enableMorph);
+        const bool hasRealInvert = GetJsonBool(spObj, "realInvertCursor", sp.realInvertCursor);
+        sawAppearanceField |= hasRealInvert;
+        InvertMode parsedInvertMode = InvertMode::Off;
+        if (GetJsonString(spObj, "invertMode", spStr) && TryParseInvertModeKey(spStr, parsedInvertMode)) {
+            sp.invertMode = parsedInvertMode;
             sp.realInvertCursor = (sp.invertMode != InvertMode::Off);
+            sawAppearanceField = true;
         } else {
             sp.invertMode = sp.realInvertCursor ? InvertMode::Color : InvertMode::Off;
         }
-        GetJsonBool(spObj, "rainbowCursor", sp.rainbowCursor);
+        sawAppearanceField |= GetJsonBool(spObj, "rainbowCursor", sp.rainbowCursor);
         if (sp.realInvertCursor) sp.rainbowCursor = false;
-        GetJsonBool(spObj, "breathingEffect", sp.breathingEffect);
-        GetJsonBool(spObj, "speedColors", sp.speedColors);
-        GetJsonBool(spObj, "slashEffect", sp.slashEffect);
-        GetJsonBool(spObj, "sparkParticles", sp.sparkParticles);
-        GetJsonBool(spObj, "physicsMotionBlur", sp.physicsMotionBlur);
-        GetJsonBool(spObj, "clickPulse", sp.clickPulse);
-        GetJsonBool(spObj, "shakeToLocate", sp.shakeToLocate);
-        GetJsonFloat(spObj, "shakeMaxScale", sp.shakeMaxScale);
-        GetJsonFloat(spObj, "arrowSize", sp.arrowSize);
-        GetJsonFloat(spObj, "arrowOpacity", sp.arrowOpacity);
-        GetJsonFloat(spObj, "glowStrength", sp.glowStrength);
-        GetJsonFloat(spObj, "glowWidth", sp.glowWidth);
-        GetJsonFloat(spObj, "trailWidth", sp.trailWidth);
-        GetJsonFloat(spObj, "trailDurationMs", sp.trailDurationMs);
-        GetJsonFloat(spObj, "trailOpacity", sp.trailOpacity);
-        GetJsonFloat(spObj, "morphStartSpeed", sp.morphStartSpeed);
+        sawAppearanceField |= GetJsonBool(spObj, "breathingEffect", sp.breathingEffect);
+        sawAppearanceField |= GetJsonBool(spObj, "speedColors", sp.speedColors);
+        sawAppearanceField |= GetJsonBool(spObj, "slashEffect", sp.slashEffect);
+        sawAppearanceField |= GetJsonBool(spObj, "sparkParticles", sp.sparkParticles);
+        sawAppearanceField |= GetJsonBool(spObj, "physicsMotionBlur", sp.physicsMotionBlur);
+        sawAppearanceField |= GetJsonBool(spObj, "clickPulse", sp.clickPulse);
+        sawAppearanceField |= GetJsonBool(spObj, "shakeToLocate", sp.shakeToLocate);
+        sawAppearanceField |= GetJsonFloat(spObj, "shakeMaxScale", sp.shakeMaxScale);
+        sawAppearanceField |= GetJsonFloat(spObj, "arrowSize", sp.arrowSize);
+        sawAppearanceField |= GetJsonFloat(spObj, "arrowOpacity", sp.arrowOpacity);
+        sawAppearanceField |= GetJsonFloat(spObj, "glowStrength", sp.glowStrength);
+        sawAppearanceField |= GetJsonFloat(spObj, "glowWidth", sp.glowWidth);
+        sawAppearanceField |= GetJsonFloat(spObj, "trailWidth", sp.trailWidth);
+        sawAppearanceField |= GetJsonFloat(spObj, "trailDurationMs", sp.trailDurationMs);
+        sawAppearanceField |= GetJsonFloat(spObj, "trailOpacity", sp.trailOpacity);
+        sawAppearanceField |= GetJsonFloat(spObj, "morphStartSpeed", sp.morphStartSpeed);
         if (!GetJsonFloat(spObj, "morphFullSpeed", sp.morphFullSpeed)) {
             sp.morphFullSpeed = std::max(sp.morphStartSpeed + 480.0f, 1050.0f);
+        } else {
+            sawAppearanceField = true;
         }
-        GetJsonFloat(spObj, "morphInMs", sp.morphInMs);
-        GetJsonFloat(spObj, "morphOutMs", sp.morphOutMs);
-        GetJsonInt(spObj, "maxTrailNodes", sp.maxTrailNodes);
-        GetJsonString(spObj, "customColor", sp.customColorHex);
-        GetJsonString(spObj, "customAccent", sp.customAccentHex);
-        if (!GetJsonString(spObj, "customGlowColor2", sp.customGlowColor2Hex)) {
-            sp.customGlowColor2Hex.clear();
-        }
-        GetJsonString(spObj, "customTrailColor", sp.customTrailHex);
-        GetJsonString(spObj, "customSkinPath", sp.customSkinPath);
-        GetJsonFloat(spObj, "customSkinOffsetX", sp.customSkinOffsetX);
-        GetJsonFloat(spObj, "customSkinOffsetY", sp.customSkinOffsetY);
+        sawAppearanceField |= GetJsonFloat(spObj, "morphInMs", sp.morphInMs);
+        sawAppearanceField |= GetJsonFloat(spObj, "morphOutMs", sp.morphOutMs);
+        sawAppearanceField |= GetJsonInt(spObj, "maxTrailNodes", sp.maxTrailNodes);
+        std::string hex;
+        if (GetJsonString(spObj, "customColor", hex)) { sp.customColorHex = hex; sawAppearanceField = true; }
+        if (GetJsonString(spObj, "customAccent", hex)) { sp.customAccentHex = hex; sawAppearanceField = true; }
+        if (GetJsonString(spObj, "customGlowColor2", hex)) { sp.customGlowColor2Hex = hex; sawAppearanceField = true; }
+        else sp.customGlowColor2Hex.clear();
+        if (GetJsonString(spObj, "customTrailColor", hex)) { sp.customTrailHex = hex; sawAppearanceField = true; }
+        if (GetJsonString(spObj, "customSkinPath", hex)) { sp.customSkinPath = hex; sawAppearanceField = true; }
+        sawAppearanceField |= GetJsonFloat(spObj, "customSkinOffsetX", sp.customSkinOffsetX);
+        sawAppearanceField |= GetJsonFloat(spObj, "customSkinOffsetY", sp.customSkinOffsetY);
+        sp.valid = sawAppearanceField;
         return sp;
     };
 
+    const JsonValue* spNode = root.Find("savedProfile");
+    const bool hasSavedProfileObj = spNode && spNode->type == JsonValue::Type::Object;
+    const JsonValue* upNode = root.Find("userPresets");
+    const bool hasUserPresetsArr = upNode && upNode->type == JsonValue::Type::Array;
+
     cand.savedProfile = SavedProfile{};
-    if (const JsonValue* spObj = root.Find("savedProfile"); spObj && spObj->type == JsonValue::Type::Object) {
-        cand.savedProfile = parseProfileObj(*spObj);
+    if (hasSavedProfileObj) {
+        bool savedHasFields = false;
+        cand.savedProfile = parseProfileObj(*spNode, savedHasFields);
     }
     cand.userPresets.clear();
-    if (const JsonValue* upArr = root.Find("userPresets"); upArr && upArr->type == JsonValue::Type::Array) {
-        for (const auto& elem : upArr->arr) {
+    if (hasUserPresetsArr) {
+        for (const auto& elem : upNode->arr) {
             if (elem.type != JsonValue::Type::Object) continue;
-            if (cand.userPresets.size() >= 20) break;
-            SavedProfile sp = parseProfileObj(elem);
+            if (cand.userPresets.size() >= kMaxUserPresets) break;
+            bool elemHasFields = false;
+            SavedProfile sp = parseProfileObj(elem, elemHasFields);
+            // Empty / name-only entries are not presets: drop them instead of counting them.
+            if (!sp.valid) continue;
             if (sp.name.empty()) {
                 sp.name = "Preset " + std::to_string(cand.userPresets.size() + 1);
             }
             cand.userPresets.push_back(std::move(sp));
         }
-    } else if (cand.savedProfile.valid) {
+    }
+    if (!hasUserPresetsArr && cand.savedProfile.valid) {
         // Seamless one-time migration from legacy single savedProfile -> userPresets[0]
         SavedProfile migrated = cand.savedProfile;
         if (migrated.name.empty()) migrated.name = "Preset 1";
         cand.userPresets.push_back(std::move(migrated));
     }
+    // userPresets is the single source of truth for saved looks; `savedProfile` is only the legacy
+    // compatibility mirror of userPresets[0] (or empty when there are no user presets). A stale
+    // savedProfile that disagrees with userPresets[0] is discarded instead of surviving in parallel.
+    cand.savedProfile = cand.userPresets.empty() ? SavedProfile{} : cand.userPresets[0];
 
     // Capture any unrecognized top-level fields so Save() preserves them verbatim.
     std::vector<std::pair<std::string, std::string>> unknowns;
@@ -1536,24 +1657,30 @@ void ConfigManager::ClampConfig(AppConfig& cfg) {
         const auto& r = kParamRanges[static_cast<int>(pid)];
         return std::clamp(v, r.minVal, r.maxVal);
     };
-    cfg.arrowSize         = clampParam(cfg.arrowSize, ParamId::ArrowSize);
-    cfg.trailWidth        = clampParam(cfg.trailWidth, ParamId::TrailWidth);
-    cfg.trailDurationMs   = clampParam(cfg.trailDurationMs, ParamId::TrailDurationMs);
-    cfg.trailOpacity      = std::clamp(cfg.trailOpacity, 0.05f, 1.0f);
-    cfg.arrowOpacity      = std::clamp(cfg.arrowOpacity, 0.2f, 1.0f);
-    cfg.morphStartSpeed   = clampParam(cfg.morphStartSpeed, ParamId::MorphStartSpeed);
-    cfg.morphFullSpeed    = std::clamp(cfg.morphFullSpeed, cfg.morphStartSpeed + 120.0f,
+    // NaN and +/-Inf pass straight through std::clamp and would be serialized as `nan`/`inf`, tokens
+    // the strict JSON reader rejects on the next start (the whole config would be discarded).
+    // Replace any non-finite value with the field's factory default before clamping.
+    const AppConfig appDefaults{};
+    const SavedProfile profileDefaults{};
+    auto finiteOr = [](float v, float fallback) { return std::isfinite(v) ? v : fallback; };
+    cfg.arrowSize         = clampParam(finiteOr(cfg.arrowSize, appDefaults.arrowSize), ParamId::ArrowSize);
+    cfg.trailWidth        = clampParam(finiteOr(cfg.trailWidth, appDefaults.trailWidth), ParamId::TrailWidth);
+    cfg.trailDurationMs   = clampParam(finiteOr(cfg.trailDurationMs, appDefaults.trailDurationMs), ParamId::TrailDurationMs);
+    cfg.trailOpacity      = std::clamp(finiteOr(cfg.trailOpacity, appDefaults.trailOpacity), 0.05f, 1.0f);
+    cfg.arrowOpacity      = std::clamp(finiteOr(cfg.arrowOpacity, appDefaults.arrowOpacity), 0.2f, 1.0f);
+    cfg.morphStartSpeed   = clampParam(finiteOr(cfg.morphStartSpeed, appDefaults.morphStartSpeed), ParamId::MorphStartSpeed);
+    cfg.morphFullSpeed    = std::clamp(finiteOr(cfg.morphFullSpeed, appDefaults.morphFullSpeed), cfg.morphStartSpeed + 120.0f,
                                        kParamRanges[static_cast<int>(ParamId::MorphFullSpeed)].maxVal);
-    cfg.morphInMs         = clampParam(cfg.morphInMs, ParamId::MorphInMs);
-    cfg.morphOutMs        = clampParam(cfg.morphOutMs, ParamId::MorphOutMs);
-    cfg.glowStrength      = std::clamp(cfg.glowStrength, 0.0f, 1.0f);
-    cfg.glowWidth         = std::clamp(cfg.glowWidth, 0.30f, 3.00f);
-    cfg.autoHideDelaySec  = clampParam(cfg.autoHideDelaySec, ParamId::AutoHideDelaySec);
+    cfg.morphInMs         = clampParam(finiteOr(cfg.morphInMs, appDefaults.morphInMs), ParamId::MorphInMs);
+    cfg.morphOutMs        = clampParam(finiteOr(cfg.morphOutMs, appDefaults.morphOutMs), ParamId::MorphOutMs);
+    cfg.glowStrength      = std::clamp(finiteOr(cfg.glowStrength, appDefaults.glowStrength), 0.0f, 1.0f);
+    cfg.glowWidth         = std::clamp(finiteOr(cfg.glowWidth, appDefaults.glowWidth), 0.30f, 3.00f);
+    cfg.autoHideDelaySec  = clampParam(finiteOr(cfg.autoHideDelaySec, appDefaults.autoHideDelaySec), ParamId::AutoHideDelaySec);
     cfg.maxTrailNodes     = std::clamp(cfg.maxTrailNodes, 12, 128);
-    cfg.remoteCursorScale = std::clamp(cfg.remoteCursorScale, 0.20f, 2.50f);
-    cfg.customSkinOffsetX = clampParam(cfg.customSkinOffsetX, ParamId::CustomSkinOffsetX);
-    cfg.customSkinOffsetY = clampParam(cfg.customSkinOffsetY, ParamId::CustomSkinOffsetY);
-    cfg.shakeMaxScale     = clampParam(cfg.shakeMaxScale, ParamId::ShakeMaxScale);
+    cfg.remoteCursorScale = std::clamp(finiteOr(cfg.remoteCursorScale, appDefaults.remoteCursorScale), 0.20f, 2.50f);
+    cfg.customSkinOffsetX = clampParam(finiteOr(cfg.customSkinOffsetX, appDefaults.customSkinOffsetX), ParamId::CustomSkinOffsetX);
+    cfg.customSkinOffsetY = clampParam(finiteOr(cfg.customSkinOffsetY, appDefaults.customSkinOffsetY), ParamId::CustomSkinOffsetY);
+    cfg.shakeMaxScale     = clampParam(finiteOr(cfg.shakeMaxScale, appDefaults.shakeMaxScale), ParamId::ShakeMaxScale);
     cfg.realInvertCursor  = (cfg.invertMode != InvertMode::Off);
     if (cfg.realInvertCursor) {
         cfg.rainbowCursor = false;
@@ -1564,22 +1691,22 @@ void ConfigManager::ClampConfig(AppConfig& cfg) {
     auto clampProfile = [&](SavedProfile& sp) {
         if (!sp.valid) return;
         if (sp.basePreset == ThemePreset::Custom) sp.basePreset = ThemePreset::Invert;
-        sp.arrowSize         = clampParam(sp.arrowSize, ParamId::ArrowSize);
-        sp.arrowOpacity      = std::clamp(sp.arrowOpacity, 0.2f, 1.0f);
-        sp.glowStrength      = std::clamp(sp.glowStrength, 0.0f, 1.0f);
-        sp.glowWidth         = std::clamp(sp.glowWidth, 0.30f, 3.00f);
-        sp.trailWidth        = clampParam(sp.trailWidth, ParamId::TrailWidth);
-        sp.trailDurationMs   = clampParam(sp.trailDurationMs, ParamId::TrailDurationMs);
-        sp.trailOpacity      = std::clamp(sp.trailOpacity, 0.05f, 1.0f);
-        sp.morphStartSpeed   = clampParam(sp.morphStartSpeed, ParamId::MorphStartSpeed);
-        sp.morphFullSpeed    = std::clamp(sp.morphFullSpeed, sp.morphStartSpeed + 120.0f,
+        sp.arrowSize         = clampParam(finiteOr(sp.arrowSize, profileDefaults.arrowSize), ParamId::ArrowSize);
+        sp.arrowOpacity      = std::clamp(finiteOr(sp.arrowOpacity, profileDefaults.arrowOpacity), 0.2f, 1.0f);
+        sp.glowStrength      = std::clamp(finiteOr(sp.glowStrength, profileDefaults.glowStrength), 0.0f, 1.0f);
+        sp.glowWidth         = std::clamp(finiteOr(sp.glowWidth, profileDefaults.glowWidth), 0.30f, 3.00f);
+        sp.trailWidth        = clampParam(finiteOr(sp.trailWidth, profileDefaults.trailWidth), ParamId::TrailWidth);
+        sp.trailDurationMs   = clampParam(finiteOr(sp.trailDurationMs, profileDefaults.trailDurationMs), ParamId::TrailDurationMs);
+        sp.trailOpacity      = std::clamp(finiteOr(sp.trailOpacity, profileDefaults.trailOpacity), 0.05f, 1.0f);
+        sp.morphStartSpeed   = clampParam(finiteOr(sp.morphStartSpeed, profileDefaults.morphStartSpeed), ParamId::MorphStartSpeed);
+        sp.morphFullSpeed    = std::clamp(finiteOr(sp.morphFullSpeed, profileDefaults.morphFullSpeed), sp.morphStartSpeed + 120.0f,
                                           kParamRanges[static_cast<int>(ParamId::MorphFullSpeed)].maxVal);
-        sp.morphInMs         = clampParam(sp.morphInMs, ParamId::MorphInMs);
-        sp.morphOutMs        = clampParam(sp.morphOutMs, ParamId::MorphOutMs);
+        sp.morphInMs         = clampParam(finiteOr(sp.morphInMs, profileDefaults.morphInMs), ParamId::MorphInMs);
+        sp.morphOutMs        = clampParam(finiteOr(sp.morphOutMs, profileDefaults.morphOutMs), ParamId::MorphOutMs);
         sp.maxTrailNodes     = std::clamp(sp.maxTrailNodes, 12, 128);
-        sp.customSkinOffsetX = clampParam(sp.customSkinOffsetX, ParamId::CustomSkinOffsetX);
-        sp.customSkinOffsetY = clampParam(sp.customSkinOffsetY, ParamId::CustomSkinOffsetY);
-        sp.shakeMaxScale     = clampParam(sp.shakeMaxScale, ParamId::ShakeMaxScale);
+        sp.customSkinOffsetX = clampParam(finiteOr(sp.customSkinOffsetX, profileDefaults.customSkinOffsetX), ParamId::CustomSkinOffsetX);
+        sp.customSkinOffsetY = clampParam(finiteOr(sp.customSkinOffsetY, profileDefaults.customSkinOffsetY), ParamId::CustomSkinOffsetY);
+        sp.shakeMaxScale     = clampParam(finiteOr(sp.shakeMaxScale, profileDefaults.shakeMaxScale), ParamId::ShakeMaxScale);
         sp.realInvertCursor  = (sp.invertMode != InvertMode::Off);
         if (sp.realInvertCursor) sp.rainbowCursor = false;
     };
