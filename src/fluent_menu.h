@@ -778,11 +778,16 @@ inline UINT TrackFluentPopupMenu(
             sess.dpi = std::max(monDpi, 96u);
         }
 
+        // A topmost popup created while this process is not the foreground
+        // process lands at the bottom of the topmost band: below the taskbar
+        // and its tray overflow flyout (measured on Windows 10 19045: menu
+        // z=57, Shell_TrayWnd z=26, NotifyIconOverflowWindow z=30; all
+        // topmost, band 1). Claim foreground for the owner FIRST, then show
+        // the menu, which is created at the top of the topmost band.
+        if (owner && IsWindow(owner)) {
+            SetForegroundWindow(owner);
+        }
         if (sess.OpenPanel(items, anchorScreen, alignBottom, minWidthDip)) {
-            if (owner && IsWindow(owner)) {
-                SetForegroundWindow(owner);
-            }
-
             // Track mouse/keyboard cleanly across all cascading panels until click or dismiss
             MSG msg{};
             while (!sess.done && GetMessageW(&msg, nullptr, 0, 0) > 0) {
