@@ -359,6 +359,11 @@
   "+ Save current as new preset...": "+ Guardar como nuevo ajuste...",
   "Save preset": "Guardar ajuste",
   "Enter preset name": "Nombre del ajuste",
+  "A saved preset with this name already exists. Overwrite it with the current settings?": "Ya existe un ajuste guardado con este nombre. ¿Sobrescribirlo con la configuración actual?",
+  "Delete this saved preset?": "¿Eliminar este ajuste guardado?",
+  "Delete preset": "Eliminar ajuste",
+  "Apply this saved preset? This replaces the current settings and clears the Undo history.": "¿Aplicar este ajuste guardado? Reemplaza la configuración actual y borra el historial de Deshacer.",
+  "Apply preset": "Aplicar ajuste",
   "Save": "Guardar",
   "Cancel": "Cancelar"
 }

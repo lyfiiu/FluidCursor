@@ -8,6 +8,7 @@
 #include <objidl.h>
 #include <uxtheme.h>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cwctype>
 #include <cstdio>
@@ -353,6 +354,43 @@ std::string WideToUtf8(const std::wstring& w) {
     std::string out(static_cast<size_t>(len - 1), '\0');
     WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, out.data(), len, nullptr, nullptr);
     return out;
+}
+
+// AppConfig::SaveOrUpdateUserPreset() trims ASCII whitespace, names an empty entry
+// "Preset N" (N = existing count + 1) and keeps only the first 48 bytes. The preset
+// prompts below mirror that rule byte for byte, so the name shown in a confirmation
+// box is exactly the stored entry that will be replaced.
+std::string PresetNameAsStored(const std::string& rawName, size_t existingCount) {
+    size_t begin = 0;
+    size_t end = rawName.size();
+    while (begin < end && std::isspace(static_cast<unsigned char>(rawName[begin]))) ++begin;
+    while (end > begin && std::isspace(static_cast<unsigned char>(rawName[end - 1]))) --end;
+    std::string name = rawName.substr(begin, end - begin);
+    if (name.empty()) name = "Preset " + std::to_string(existingCount + 1);
+    if (name.size() > 48) name.resize(48);
+    return name;
+}
+
+// Returns the index of the user preset that SaveOrUpdateUserPreset(storedName) would
+// overwrite, or -1 when it would add a new entry.
+int FindUserPresetByName(const AppConfig& cfg, const std::string& storedName) {
+    for (size_t i = 0; i < cfg.userPresets.size(); ++i) {
+        if (cfg.userPresets[i].name == storedName) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+// Same display rule as the "My presets" menu rows: an entry without a name is shown
+// as "My preset N".
+std::wstring UserPresetDisplayName(const AppConfig& cfg, size_t index) {
+    std::wstring name = index < cfg.userPresets.size() ? Utf8ToWide(cfg.userPresets[index].name) : std::wstring{};
+    if (name.empty()) name = std::wstring(fc::i18n::Tr(L"My preset")) + L" " + std::to_wstring(index + 1);
+    return name;
+}
+
+// Confirmation text: a translated question, then the preset name on its own line.
+std::wstring PresetConfirmPrompt(const wchar_t* question, const std::wstring& presetName) {
+    return std::wstring(fc::i18n::Tr(question)) + L"\n\n" + presetName;
 }
 
 void DrawNativeCursorGlyph(Gdiplus::Graphics& g, float cx, float cy, float sz) {
@@ -3442,6 +3480,11 @@ void SettingsUI::ShowPresetMenu(const RECT& anchor) {
     ClientToScreen(hwnd_, &pt);
     const UINT cmd = TrackFluentPopupMenu(hwnd_, items, pt, false, 232, dpi_);
 
+    // Apply and overwrite from this menu are single menu clicks and land in the
+    // Settings Undo history (NotifyConfigChanged keeps 32 complete AppConfig
+    // snapshots, userPresets included), so the header Undo button restores them.
+    // They stay unconfirmed; deleting a preset and saving over an existing name
+    // are the actions here that get an explicit question.
     if (cmd >= 1 && cmd <= saved.size()) {
         if (currentCfg_.ApplyUserPreset(cmd - 1)) {
             NotifyConfigChanged(true, false);
@@ -3455,8 +3498,15 @@ void SettingsUI::ShowPresetMenu(const RECT& anchor) {
         }
     } else if (cmd >= 201 && cmd <= 200 + saved.size()) {
         const size_t idx = cmd - 201;
-        if (currentCfg_.DeleteUserPreset(idx)) {
-            NotifyConfigChanged(true, false);
+        if (idx < currentCfg_.userPresets.size()) {
+            if (MessageBoxW(hwnd_,
+                            PresetConfirmPrompt(L"Delete this saved preset?",
+                                                UserPresetDisplayName(currentCfg_, idx)).c_str(),
+                            fc::i18n::Tr(L"Delete preset"),
+                            MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES &&
+                currentCfg_.DeleteUserPreset(idx)) {
+                NotifyConfigChanged(true, false);
+            }
         }
     } else if (cmd == 300) {
         const std::wstring defaultName =
@@ -3470,8 +3520,25 @@ void SettingsUI::ShowPresetMenu(const RECT& anchor) {
                 fc::i18n::Tr(L"Save"),
                 fc::i18n::Tr(L"Cancel"),
                 entered)) {
-            currentCfg_.SaveOrUpdateUserPreset(WideToUtf8(entered));
-            NotifyConfigChanged(true, false);
+            // SaveOrUpdateUserPreset treats an existing name as "overwrite that preset",
+            // so ask before replacing one. It stores the name trimmed (or as "Preset N"
+            // when empty) and cut to 48 bytes; compare with the same rule, or a name that
+            // only differs by surrounding spaces would replace a preset without a prompt.
+            const std::string rawName = WideToUtf8(entered);
+            const std::string storedName = PresetNameAsStored(rawName, currentCfg_.userPresets.size());
+            const int sameNameIdx = FindUserPresetByName(currentCfg_, storedName);
+            const bool overwrite =
+                sameNameIdx >= 0 &&
+                MessageBoxW(
+                    hwnd_,
+                    PresetConfirmPrompt(L"A saved preset with this name already exists. Overwrite it with the current settings?",
+                                        Utf8ToWide(currentCfg_.userPresets[static_cast<size_t>(sameNameIdx)].name)).c_str(),
+                    fc::i18n::Tr(L"Save preset"),
+                    MB_YESNO | MB_ICONQUESTION) == IDYES;
+            if (sameNameIdx < 0 || overwrite) {
+                currentCfg_.SaveOrUpdateUserPreset(rawName);
+                NotifyConfigChanged(true, false);
+            }
         }
     } else {
         RecomputeHoverFromCursor();
