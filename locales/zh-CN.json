@@ -362,6 +362,8 @@
   "A saved preset with this name already exists. Overwrite it with the current settings?": "已存在同名的预设。要用当前设置覆盖它吗？",
   "Delete this saved preset?": "确定删除这个已保存的预设吗？",
   "Delete preset": "删除预设",
+  "Overwrite this saved preset with the current settings?": "确定用当前设置覆盖这个已保存的预设吗？",
+  "Overwrite preset": "覆盖预设",
   "Apply this saved preset? This replaces the current settings and clears the Undo history.": "确定应用这个已保存的预设吗？这会替换当前设置并清空撤销历史。",
   "Apply preset": "应用预设",
   "Save": "保存",

@@ -362,6 +362,8 @@
   "A saved preset with this name already exists. Overwrite it with the current settings?": "Ya existe un ajuste guardado con este nombre. ¿Sobrescribirlo con la configuración actual?",
   "Delete this saved preset?": "¿Eliminar este ajuste guardado?",
   "Delete preset": "Eliminar ajuste",
+  "Overwrite this saved preset with the current settings?": "¿Sobrescribir este ajuste guardado con la configuración actual?",
+  "Overwrite preset": "Sobrescribir ajuste",
   "Apply this saved preset? This replaces the current settings and clears the Undo history.": "¿Aplicar este ajuste guardado? Reemplaza la configuración actual y borra el historial de Deshacer.",
   "Apply preset": "Aplicar ajuste",
   "Save": "Guardar",

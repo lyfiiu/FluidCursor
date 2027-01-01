@@ -362,6 +362,8 @@
   "A saved preset with this name already exists. Overwrite it with the current settings?": "Un préréglage enregistré porte déjà ce nom. Le remplacer par les paramètres actuels ?",
   "Delete this saved preset?": "Supprimer ce préréglage enregistré ?",
   "Delete preset": "Supprimer le préréglage",
+  "Overwrite this saved preset with the current settings?": "Remplacer ce préréglage enregistré par les paramètres actuels ?",
+  "Overwrite preset": "Remplacer le préréglage",
   "Apply this saved preset? This replaces the current settings and clears the Undo history.": "Appliquer ce préréglage enregistré ? Il remplace les paramètres actuels et efface l'historique d'annulation.",
   "Apply preset": "Appliquer le préréglage",
   "Save": "Enregistrer",

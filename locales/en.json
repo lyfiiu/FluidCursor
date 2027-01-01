@@ -362,6 +362,8 @@
   "A saved preset with this name already exists. Overwrite it with the current settings?": "A saved preset with this name already exists. Overwrite it with the current settings?",
   "Delete this saved preset?": "Delete this saved preset?",
   "Delete preset": "Delete preset",
+  "Overwrite this saved preset with the current settings?": "Overwrite this saved preset with the current settings?",
+  "Overwrite preset": "Overwrite preset",
   "Apply this saved preset? This replaces the current settings and clears the Undo history.": "Apply this saved preset? This replaces the current settings and clears the Undo history.",
   "Apply preset": "Apply preset",
   "Save": "Save",

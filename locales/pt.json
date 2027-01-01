@@ -362,6 +362,8 @@
   "A saved preset with this name already exists. Overwrite it with the current settings?": "Já existe uma predefinição salva com este nome. Sobrescrevê-la com as configurações atuais?",
   "Delete this saved preset?": "Excluir esta predefinição salva?",
   "Delete preset": "Excluir predefinição",
+  "Overwrite this saved preset with the current settings?": "Sobrescrever esta predefinição salva com as configurações atuais?",
+  "Overwrite preset": "Sobrescrever predefinição",
   "Apply this saved preset? This replaces the current settings and clears the Undo history.": "Aplicar esta predefinição salva? Substitui as configurações atuais e limpa o histórico de Desfazer.",
   "Apply preset": "Aplicar predefinição",
   "Save": "Salvar",

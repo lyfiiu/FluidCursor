@@ -362,6 +362,8 @@
   "A saved preset with this name already exists. Overwrite it with the current settings?": "Сохранённый пресет с таким названием уже существует. Перезаписать его текущими настройками?",
   "Delete this saved preset?": "Удалить сохранённый пресет?",
   "Delete preset": "Удалить пресет",
+  "Overwrite this saved preset with the current settings?": "Перезаписать этот сохранённый пресет текущими настройками?",
+  "Overwrite preset": "Перезаписать пресет",
   "Apply this saved preset? This replaces the current settings and clears the Undo history.": "Применить этот сохранённый пресет? Он заменит текущие настройки и очистит историю отмены.",
   "Apply preset": "Применить пресет",
   "Save": "Сохранить",
