@@ -1526,28 +1526,6 @@ private:
             SetEvent(wakeEvent_);
             break;
         }
-        case CMD_PRESET_MIST:
-        case CMD_PRESET_SKYDIVE:
-        case CMD_PRESET_OBSIDIAN:
-        case CMD_PRESET_PURE:
-        case CMD_PRESET_INVERT:
-        case CMD_PRESET_CUSTOM: {
-            ThemePreset nextPreset = ThemePreset::Mist;
-            if (cmd == CMD_PRESET_SKYDIVE) nextPreset = ThemePreset::Skydive;
-            else if (cmd == CMD_PRESET_OBSIDIAN) nextPreset = ThemePreset::Obsidian;
-            else if (cmd == CMD_PRESET_PURE) nextPreset = ThemePreset::Pure;
-            else if (cmd == CMD_PRESET_INVERT) nextPreset = ThemePreset::Invert;
-            else if (cmd == CMD_PRESET_CUSTOM) nextPreset = ThemePreset::Custom;
-            {
-                std::lock_guard<std::mutex> lk(configMutex_);
-                configMgr_->SetPreset(nextPreset);
-                cfgForTray = configMgr_->Get();
-            }
-            needTraySync = true;
-            configDirty_.store(true, std::memory_order_release);
-            SetEvent(wakeEvent_);
-            break;
-        }
         case CMD_STYLE_SKYDIVE:
         case CMD_STYLE_CLASSIC:
         case CMD_STYLE_OSU:

@@ -11,13 +11,6 @@ enum TrayCmd : UINT {
     CMD_OPEN_SETTINGS       = 1000,
     CMD_TOGGLE_ENABLE       = 1001,
 
-    CMD_PRESET_MIST         = 1010,
-    CMD_PRESET_SKYDIVE      = 1011,
-    CMD_PRESET_OBSIDIAN     = 1012,
-    CMD_PRESET_PURE         = 1013,
-    CMD_PRESET_CUSTOM       = 1014,
-    CMD_PRESET_INVERT       = 1015,
-
     CMD_STYLE_SKYDIVE       = 1050,
     CMD_STYLE_CLASSIC       = 1051,
     CMD_STYLE_OSU           = 1052,
