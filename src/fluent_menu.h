@@ -4,10 +4,12 @@
 #include <dwmapi.h>
 #include <objidl.h>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -31,6 +33,52 @@ inline bool QueryWindowsDarkMode() {
         return val == 0;
     }
     return true;
+}
+
+namespace detail {
+inline std::atomic<int>& FluentThemeModeStorage() {
+    static std::atomic<int> mode{ 0 }; // 0 = Follow system, 1 = Light, 2 = Dark
+    return mode;
+}
+struct FluentDialogLabels {
+    std::mutex mtx;
+    std::wstring ok     = L"OK";
+    std::wstring yes    = L"Yes";
+    std::wstring no     = L"No";
+    std::wstring cancel = L"Cancel";
+};
+inline FluentDialogLabels& FluentDialogLabelsStorage() {
+    static FluentDialogLabels labels;
+    return labels;
+}
+} // namespace detail
+
+inline void SetFluentThemeMode(int mode) {
+    detail::FluentThemeModeStorage().store(std::clamp(mode, 0, 2), std::memory_order_release);
+}
+
+inline int GetFluentThemeMode() {
+    return detail::FluentThemeModeStorage().load(std::memory_order_acquire);
+}
+
+inline bool ResolveFluentDarkMode() {
+    const int mode = detail::FluentThemeModeStorage().load(std::memory_order_acquire);
+    if (mode == 1) return false;
+    if (mode == 2) return true;
+    return QueryWindowsDarkMode();
+}
+
+inline void SetFluentDialogButtonLabels(
+    const wchar_t* ok,
+    const wchar_t* yes,
+    const wchar_t* no,
+    const wchar_t* cancel) {
+    auto& st = detail::FluentDialogLabelsStorage();
+    std::lock_guard<std::mutex> lk(st.mtx);
+    if (ok && *ok) st.ok = ok;
+    if (yes && *yes) st.yes = yes;
+    if (no && *no) st.no = no;
+    if (cancel && *cancel) st.cancel = cancel;
 }
 
 inline void RgbToHsl(float r, float g, float b, float& h, float& s, float& l) {
@@ -759,7 +807,7 @@ inline UINT TrackFluentPopupMenu(
     {
         detail::FluentMenuSession sess;
         sess.owner = owner;
-        sess.darkMode = QueryWindowsDarkMode();
+        sess.darkMode = ResolveFluentDarkMode();
         sess.accentRef = QueryWindowsSystemAccent(sess.darkMode);
         if (dpiOverride >= 72) {
             sess.dpi = dpiOverride;
@@ -971,7 +1019,7 @@ inline bool ShowFluentInputDialog(
         float Sf(float d) const { return d * (static_cast<float>(dpi) / 96.0f); }
     } st;
 
-    st.darkMode = QueryWindowsDarkMode();
+    st.darkMode = ResolveFluentDarkMode();
     st.accent = QueryWindowsSystemAccent(st.darkMode);
     st.dpi = (owner && IsWindow(owner)) ? std::max(GetDpiForWindow(owner), 96u) : 96u;
     st.title = title;
@@ -1239,6 +1287,513 @@ inline bool ShowFluentInputDialog(
         return true;
     }
     return false;
+}
+
+// Fluent 2 dark/light rounded modal dialog matching SettingsUI & TrackFluentPopupMenu
+// (replaces legacy Win32 white MessageBoxW popups throughout the application).
+inline int ShowFluentMessageBox(
+    HWND owner,
+    const wchar_t* text,
+    const wchar_t* title,
+    UINT flags = MB_OK | MB_ICONINFORMATION) {
+
+    const std::wstring bodyText = text ? std::wstring(text) : std::wstring{};
+    const std::wstring titleText = (title && *title) ? std::wstring(title) : std::wstring(L"FluidCursor");
+
+    std::wstring lblOk, lblYes, lblNo, lblCancel;
+    {
+        auto& stLbl = detail::FluentDialogLabelsStorage();
+        std::lock_guard<std::mutex> lk(stLbl.mtx);
+        lblOk = stLbl.ok;
+        lblYes = stLbl.yes;
+        lblNo = stLbl.no;
+        lblCancel = stLbl.cancel;
+    }
+
+    struct BtnDef {
+        int id = IDOK;
+        std::wstring label;
+        RECT rect{};
+        bool primary = false;
+    };
+
+    std::vector<BtnDef> buttons;
+    int escapeResult = IDOK;
+    switch (flags & MB_TYPEMASK) {
+    case MB_OKCANCEL:
+        buttons.push_back({ IDOK, lblOk, {}, false });
+        buttons.push_back({ IDCANCEL, lblCancel, {}, false });
+        escapeResult = IDCANCEL;
+        break;
+    case MB_YESNO:
+        buttons.push_back({ IDYES, lblYes, {}, false });
+        buttons.push_back({ IDNO, lblNo, {}, false });
+        escapeResult = IDNO;
+        break;
+    case MB_YESNOCANCEL:
+        buttons.push_back({ IDYES, lblYes, {}, false });
+        buttons.push_back({ IDNO, lblNo, {}, false });
+        buttons.push_back({ IDCANCEL, lblCancel, {}, false });
+        escapeResult = IDCANCEL;
+        break;
+    default:
+        buttons.push_back({ IDOK, lblOk, {}, false });
+        escapeResult = IDOK;
+        break;
+    }
+
+    size_t defaultIdx = 0;
+    const UINT defMask = flags & MB_DEFMASK;
+    if (defMask == MB_DEFBUTTON2 && buttons.size() >= 2) defaultIdx = 1;
+    else if (defMask == MB_DEFBUTTON3 && buttons.size() >= 3) defaultIdx = 2;
+    buttons[defaultIdx].primary = true;
+
+    ULONG_PTR gdipToken = 0;
+    Gdiplus::GdiplusStartupInput gdipIn{};
+    const bool startedGdip = (Gdiplus::GdiplusStartup(&gdipToken, &gdipIn, nullptr) == Gdiplus::Ok);
+
+    struct State {
+        bool darkMode = true;
+        COLORREF accent = RGB(96, 205, 255);
+        UINT dpi = 96;
+        UINT iconType = 0;
+        std::wstring title;
+        std::wstring body;
+        std::vector<BtnDef> buttons;
+        int focusIdx = 0;
+        int hoverIdx = -1;
+        int escapeResult = IDOK;
+        int result = IDOK;
+        bool done = false;
+        HWND hwnd = nullptr;
+        RECT closeBtnRect{};
+        bool hoverClose = false;
+        bool dragging = false;
+        POINT dragStartScreen{};
+        POINT dragWinStart{};
+        int headerH = 0;
+        int bodyLeft = 0;
+        int bodyTop = 0;
+        int bodyW = 0;
+        int bodyH = 0;
+        int footerTop = 0;
+        int S(int d) const { return MulDiv(d, static_cast<int>(dpi), 96); }
+        float Sf(float d) const { return d * (static_cast<float>(dpi) / 96.0f); }
+    } st;
+
+    st.darkMode = ResolveFluentDarkMode();
+    st.accent = QueryWindowsSystemAccent(st.darkMode);
+    if (owner && IsWindow(owner)) {
+        st.dpi = std::max(GetDpiForWindow(owner), 96u);
+    } else {
+        HDC sdc = GetDC(nullptr);
+        if (sdc) {
+            st.dpi = std::max<UINT>(static_cast<UINT>(GetDeviceCaps(sdc, LOGPIXELSX)), 96u);
+            ReleaseDC(nullptr, sdc);
+        }
+    }
+    st.iconType = flags & MB_ICONMASK;
+    st.title = titleText;
+    st.body = bodyText;
+    st.buttons = std::move(buttons);
+    st.focusIdx = static_cast<int>(defaultIdx);
+    st.escapeResult = escapeResult;
+    st.result = escapeResult;
+
+    // Measure wrapped body text to compute crisp, unclipped dialog dimensions
+    const int dlgW = st.S(416);
+    const int padX = st.S(20);
+    const bool hasIcon = (st.iconType != 0);
+    const int iconColW = hasIcon ? st.S(42) : 0;
+    st.headerH = st.S(46);
+    st.bodyLeft = padX + iconColW;
+    st.bodyTop = st.headerH + st.S(4);
+    st.bodyW = dlgW - st.bodyLeft - padX;
+
+    int measuredBodyH = st.S(42);
+    {
+        HDC sdc = GetDC(nullptr);
+        Gdiplus::Graphics g(sdc);
+        g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
+        Gdiplus::Font fBody(PreferredUiFontFamily(), st.Sf(13.0f), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+        Gdiplus::StringFormat sf;
+        sf.SetAlignment(Gdiplus::StringAlignmentNear);
+        sf.SetLineAlignment(Gdiplus::StringAlignmentNear);
+        Gdiplus::RectF box{};
+        g.MeasureString(st.body.c_str(), -1, &fBody,
+                        Gdiplus::RectF(0.0f, 0.0f, static_cast<float>(st.bodyW), static_cast<float>(st.S(360))),
+                        &sf, &box);
+        measuredBodyH = std::max(st.S(38), static_cast<int>(std::ceil(box.Height)) + st.S(8));
+        ReleaseDC(nullptr, sdc);
+    }
+    st.bodyH = std::min(measuredBodyH, st.S(340));
+    const int footerH = st.S(58);
+    st.footerTop = st.bodyTop + st.bodyH + st.S(16);
+    const int dlgH = st.footerTop + footerH;
+
+    st.closeBtnRect = { dlgW - st.S(38), st.S(10), dlgW - st.S(10), st.S(38) };
+
+    // Layout right-aligned footer buttons cleanly (sized to label width with minimum 80 DIP)
+    {
+        HDC sdc = GetDC(nullptr);
+        Gdiplus::Graphics g(sdc);
+        Gdiplus::Font fBtn(PreferredUiFontFamily(), st.Sf(13.0f), Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+        Gdiplus::StringFormat sf(Gdiplus::StringFormatFlagsNoWrap);
+        const int btnH = st.S(32);
+        const int btnY = st.footerTop + (footerH - btnH) / 2;
+        const int gap = st.S(8);
+        int rightX = dlgW - padX;
+        for (int i = static_cast<int>(st.buttons.size()) - 1; i >= 0; --i) {
+            Gdiplus::RectF m{};
+            g.MeasureString(st.buttons[static_cast<size_t>(i)].label.c_str(), -1, &fBtn,
+                            Gdiplus::PointF(0, 0), &sf, &m);
+            const int bw = std::clamp(static_cast<int>(std::ceil(m.Width)) + st.S(30), st.S(80), st.S(124));
+            st.buttons[static_cast<size_t>(i)].rect = { rightX - bw, btnY, rightX, btnY + btnH };
+            rightX -= bw + gap;
+        }
+        ReleaseDC(nullptr, sdc);
+    }
+
+    auto dlgProc = [](HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) -> LRESULT {
+        State* s = nullptr;
+        if (msg == WM_NCCREATE) {
+            s = static_cast<State*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(s));
+        } else {
+            s = reinterpret_cast<State*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        }
+        if (!s) return DefWindowProcW(hwnd, msg, wp, lp);
+
+        switch (msg) {
+        case WM_KEYDOWN: {
+            const int n = static_cast<int>(s->buttons.size());
+            if (wp == VK_ESCAPE) {
+                s->result = s->escapeResult;
+                s->done = true;
+                return 0;
+            }
+            if (wp == VK_RETURN || wp == VK_SPACE) {
+                if (s->focusIdx >= 0 && s->focusIdx < n) {
+                    s->result = s->buttons[static_cast<size_t>(s->focusIdx)].id;
+                }
+                s->done = true;
+                return 0;
+            }
+            if ((wp == VK_TAB || wp == VK_RIGHT || wp == VK_LEFT) && n > 1) {
+                const bool back = (wp == VK_LEFT) || (wp == VK_TAB && (GetKeyState(VK_SHIFT) & 0x8000) != 0);
+                s->focusIdx = (s->focusIdx + (back ? -1 : 1) + n) % n;
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
+            return 0;
+        }
+        case WM_MOUSEMOVE: {
+            POINT pt{ static_cast<short>(LOWORD(lp)), static_cast<short>(HIWORD(lp)) };
+            if (s->dragging) {
+                POINT sp{};
+                GetCursorPos(&sp);
+                SetWindowPos(hwnd, nullptr,
+                             s->dragWinStart.x + (sp.x - s->dragStartScreen.x),
+                             s->dragWinStart.y + (sp.y - s->dragStartScreen.y),
+                             0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                return 0;
+            }
+            int nh = -1;
+            for (size_t i = 0; i < s->buttons.size(); ++i) {
+                if (PtInRect(&s->buttons[i].rect, pt)) { nh = static_cast<int>(i); break; }
+            }
+            const bool nClose = PtInRect(&s->closeBtnRect, pt) != FALSE;
+            if (nh != s->hoverIdx || nClose != s->hoverClose) {
+                s->hoverIdx = nh;
+                s->hoverClose = nClose;
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            return 0;
+        }
+        case WM_LBUTTONDOWN: {
+            POINT pt{ static_cast<short>(LOWORD(lp)), static_cast<short>(HIWORD(lp)) };
+            if (PtInRect(&s->closeBtnRect, pt)) {
+                s->result = s->escapeResult;
+                s->done = true;
+                return 0;
+            }
+            for (size_t i = 0; i < s->buttons.size(); ++i) {
+                if (PtInRect(&s->buttons[i].rect, pt)) {
+                    s->result = s->buttons[i].id;
+                    s->done = true;
+                    return 0;
+                }
+            }
+            if (pt.y < s->headerH) {
+                s->dragging = true;
+                GetCursorPos(&s->dragStartScreen);
+                RECT wr{};
+                GetWindowRect(hwnd, &wr);
+                s->dragWinStart = { wr.left, wr.top };
+                SetCapture(hwnd);
+            }
+            return 0;
+        }
+        case WM_LBUTTONUP:
+        case WM_CAPTURECHANGED:
+            if (s->dragging) {
+                s->dragging = false;
+                if (GetCapture() == hwnd) ReleaseCapture();
+            }
+            return 0;
+        case WM_CLOSE:
+            s->result = s->escapeResult;
+            s->done = true;
+            return 0;
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_PAINT: {
+            PAINTSTRUCT ps{};
+            HDC hdc = BeginPaint(hwnd, &ps);
+            RECT cr{};
+            GetClientRect(hwnd, &cr);
+            const int w = cr.right, h = cr.bottom;
+            HDC memDC = CreateCompatibleDC(hdc);
+            HBITMAP bmp = CreateCompatibleBitmap(hdc, w, h);
+            HGDIOBJ old = SelectObject(memDC, bmp);
+            {
+                Gdiplus::Graphics g(memDC);
+                g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+                g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
+
+                const Gdiplus::Color bg = s->darkMode ? Gdiplus::Color(255, 32, 32, 36) : Gdiplus::Color(255, 252, 252, 254);
+                const Gdiplus::Color footerBg = s->darkMode ? Gdiplus::Color(255, 25, 25, 29) : Gdiplus::Color(255, 243, 244, 248);
+                const Gdiplus::Color bd = s->darkMode ? Gdiplus::Color(255, 58, 58, 66) : Gdiplus::Color(255, 218, 221, 230);
+                const Gdiplus::Color sepC = s->darkMode ? Gdiplus::Color(255, 44, 44, 52) : Gdiplus::Color(255, 228, 231, 238);
+                const Gdiplus::Color accentC(255, GetRValue(s->accent), GetGValue(s->accent), GetBValue(s->accent));
+                const Gdiplus::Color txtPrimary = s->darkMode ? Gdiplus::Color(255, 243, 243, 245) : Gdiplus::Color(255, 24, 24, 27);
+                const Gdiplus::Color txtBody = s->darkMode ? Gdiplus::Color(255, 204, 204, 214) : Gdiplus::Color(255, 63, 63, 70);
+                const Gdiplus::Color primaryBtnTxt = s->darkMode ? Gdiplus::Color(255, 16, 18, 22) : Gdiplus::Color(255, 255, 255, 255);
+
+                Gdiplus::SolidBrush bgBr(bg);
+                g.FillRectangle(&bgBr, 0, 0, w, h);
+                Gdiplus::SolidBrush ftBr(footerBg);
+                g.FillRectangle(&ftBr, 0, s->footerTop, w, h - s->footerTop);
+                Gdiplus::Pen sepPen(sepC, 1.0f);
+                g.DrawLine(&sepPen, 0.0f, static_cast<float>(s->footerTop) + 0.5f, static_cast<float>(w), static_cast<float>(s->footerTop) + 0.5f);
+
+                const wchar_t* fn = PreferredUiFontFamily();
+                Gdiplus::Font fTitle(fn, s->Sf(14.5f), Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+                Gdiplus::Font fBody(fn, s->Sf(13.0f), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+                Gdiplus::Font fBtn(fn, s->Sf(13.0f), Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+
+                Gdiplus::StringFormat sfTitle(Gdiplus::StringFormatFlagsNoWrap);
+                sfTitle.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+                sfTitle.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
+
+                Gdiplus::StringFormat sfBody;
+                sfBody.SetAlignment(Gdiplus::StringAlignmentNear);
+                sfBody.SetLineAlignment(Gdiplus::StringAlignmentNear);
+
+                Gdiplus::StringFormat sfCenter(Gdiplus::StringFormatFlagsNoWrap);
+                sfCenter.SetAlignment(Gdiplus::StringAlignmentCenter);
+                sfCenter.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+
+                // Title
+                Gdiplus::SolidBrush titleBr(txtPrimary);
+                g.DrawString(s->title.c_str(), -1, &fTitle,
+                             Gdiplus::RectF(s->Sf(20.0f), s->Sf(8.0f), static_cast<float>(w - s->S(64)), s->Sf(32.0f)),
+                             &sfTitle, &titleBr);
+
+                // Close '×' button in header
+                if (s->hoverClose) {
+                    Gdiplus::GraphicsPath cp;
+                    detail::AddRoundRectPathMenu(cp, static_cast<float>(s->closeBtnRect.left), static_cast<float>(s->closeBtnRect.top),
+                                                 static_cast<float>(s->closeBtnRect.right - s->closeBtnRect.left),
+                                                 static_cast<float>(s->closeBtnRect.bottom - s->closeBtnRect.top), s->Sf(5.0f));
+                    Gdiplus::SolidBrush cBg(s->darkMode ? Gdiplus::Color(255, 50, 50, 58) : Gdiplus::Color(255, 232, 234, 240));
+                    g.FillPath(&cBg, &cp);
+                }
+                {
+                    const float cx = static_cast<float>(s->closeBtnRect.left + s->closeBtnRect.right) * 0.5f;
+                    const float cy = static_cast<float>(s->closeBtnRect.top + s->closeBtnRect.bottom) * 0.5f;
+                    const float d = s->Sf(4.2f);
+                    Gdiplus::Pen xp(s->hoverClose ? txtPrimary : txtBody, s->Sf(1.45f));
+                    xp.SetStartCap(Gdiplus::LineCapRound);
+                    xp.SetEndCap(Gdiplus::LineCapRound);
+                    g.DrawLine(&xp, cx - d, cy - d, cx + d, cy + d);
+                    g.DrawLine(&xp, cx + d, cy - d, cx - d, cy + d);
+                }
+
+                // Vector icon badge on the left of the message body
+                if (s->iconType != 0) {
+                    const float ix = s->Sf(20.0f);
+                    const float iy = static_cast<float>(s->bodyTop) + s->Sf(2.0f);
+                    const float id = s->Sf(28.0f);
+                    Gdiplus::Color badgeBg, badgeFg;
+                    if (s->iconType == MB_ICONERROR) {
+                        badgeBg = s->darkMode ? Gdiplus::Color(48, 248, 113, 113) : Gdiplus::Color(32, 220, 38, 38);
+                        badgeFg = s->darkMode ? Gdiplus::Color(255, 248, 130, 130) : Gdiplus::Color(255, 198, 36, 36);
+                    } else if (s->iconType == MB_ICONWARNING) {
+                        badgeBg = s->darkMode ? Gdiplus::Color(48, 245, 158, 11) : Gdiplus::Color(34, 217, 119, 6);
+                        badgeFg = s->darkMode ? Gdiplus::Color(255, 251, 191, 74) : Gdiplus::Color(255, 180, 96, 8);
+                    } else {
+                        badgeBg = s->darkMode
+                            ? Gdiplus::Color(44, GetRValue(s->accent), GetGValue(s->accent), GetBValue(s->accent))
+                            : Gdiplus::Color(30, GetRValue(s->accent), GetGValue(s->accent), GetBValue(s->accent));
+                        badgeFg = accentC;
+                    }
+                    Gdiplus::SolidBrush ibBg(badgeBg);
+                    g.FillEllipse(&ibBg, ix, iy, id, id);
+
+                    const float cx = ix + id * 0.5f;
+                    const float cy = iy + id * 0.5f;
+                    Gdiplus::Pen ip(badgeFg, s->Sf(1.9f));
+                    ip.SetStartCap(Gdiplus::LineCapRound);
+                    ip.SetEndCap(Gdiplus::LineCapRound);
+                    Gdiplus::SolidBrush iDot(badgeFg);
+                    if (s->iconType == MB_ICONERROR) {
+                        const float r = s->Sf(4.8f);
+                        g.DrawLine(&ip, cx - r, cy - r, cx + r, cy + r);
+                        g.DrawLine(&ip, cx + r, cy - r, cx - r, cy + r);
+                    } else if (s->iconType == MB_ICONWARNING) {
+                        g.DrawLine(&ip, cx, cy - s->Sf(5.6f), cx, cy + s->Sf(1.4f));
+                        g.FillEllipse(&iDot, cx - s->Sf(1.3f), cy + s->Sf(4.0f), s->Sf(2.6f), s->Sf(2.6f));
+                    } else if (s->iconType == MB_ICONQUESTION) {
+                        Gdiplus::Font fQ(fn, s->Sf(15.0f), Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+                        g.DrawString(L"?", -1, &fQ, Gdiplus::RectF(ix, iy, id, id), &sfCenter, &iDot);
+                    } else {
+                        g.FillEllipse(&iDot, cx - s->Sf(1.3f), cy - s->Sf(6.0f), s->Sf(2.6f), s->Sf(2.6f));
+                        g.DrawLine(&ip, cx, cy - s->Sf(1.4f), cx, cy + s->Sf(5.6f));
+                    }
+                }
+
+                // Wrapped message body
+                Gdiplus::SolidBrush bodyBr(txtBody);
+                g.DrawString(s->body.c_str(), -1, &fBody,
+                             Gdiplus::RectF(static_cast<float>(s->bodyLeft), static_cast<float>(s->bodyTop),
+                                            static_cast<float>(s->bodyW), static_cast<float>(s->bodyH)),
+                             &sfBody, &bodyBr);
+
+                // Footer buttons
+                for (size_t i = 0; i < s->buttons.size(); ++i) {
+                    const auto& b = s->buttons[i];
+                    const bool isPrimary = b.primary;
+                    const bool isHover = (static_cast<int>(i) == s->hoverIdx);
+                    const bool isFocus = (static_cast<int>(i) == s->focusIdx);
+                    Gdiplus::GraphicsPath bp;
+                    const float bx = static_cast<float>(b.rect.left);
+                    const float by = static_cast<float>(b.rect.top);
+                    const float bw = static_cast<float>(b.rect.right - b.rect.left);
+                    const float bh = static_cast<float>(b.rect.bottom - b.rect.top);
+                    detail::AddRoundRectPathMenu(bp, bx, by, bw, bh, s->Sf(6.0f));
+                    if (isPrimary) {
+                        Gdiplus::Color fill = accentC;
+                        if (isHover) {
+                            fill = Gdiplus::Color(255,
+                                static_cast<BYTE>(std::min(255, static_cast<int>(accentC.GetR()) + (s->darkMode ? 14 : -14))),
+                                static_cast<BYTE>(std::min(255, static_cast<int>(accentC.GetG()) + (s->darkMode ? 14 : -14))),
+                                static_cast<BYTE>(std::min(255, static_cast<int>(accentC.GetB()) + (s->darkMode ? 14 : -14))));
+                        }
+                        Gdiplus::SolidBrush ob(fill);
+                        g.FillPath(&ob, &bp);
+                        if (isFocus && s->buttons.size() > 1) {
+                            Gdiplus::Pen fp(s->darkMode ? Gdiplus::Color(200, 255, 255, 255) : Gdiplus::Color(180, 15, 23, 42), s->Sf(1.4f));
+                            g.DrawPath(&fp, &bp);
+                        }
+                        Gdiplus::SolidBrush tb(primaryBtnTxt);
+                        g.DrawString(b.label.c_str(), -1, &fBtn, Gdiplus::RectF(bx, by, bw, bh), &sfCenter, &tb);
+                    } else {
+                        Gdiplus::SolidBrush nb(isHover
+                            ? (s->darkMode ? Gdiplus::Color(255, 52, 52, 60) : Gdiplus::Color(255, 230, 233, 240))
+                            : (s->darkMode ? Gdiplus::Color(255, 42, 42, 48) : Gdiplus::Color(255, 255, 255, 255)));
+                        g.FillPath(&nb, &bp);
+                        Gdiplus::Pen np(isFocus ? accentC : bd, isFocus ? s->Sf(1.4f) : 1.0f);
+                        g.DrawPath(&np, &bp);
+                        g.DrawString(b.label.c_str(), -1, &fBtn, Gdiplus::RectF(bx, by, bw, bh), &sfCenter, &titleBr);
+                    }
+                }
+
+                Gdiplus::Pen bPen(bd, 1.0f);
+                g.DrawRectangle(&bPen, 0.5f, 0.5f, static_cast<float>(w) - 1.0f, static_cast<float>(h) - 1.0f);
+            }
+            BitBlt(hdc, 0, 0, w, h, memDC, 0, 0, SRCCOPY);
+            SelectObject(memDC, old);
+            DeleteObject(bmp);
+            DeleteDC(memDC);
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+        default:
+            return DefWindowProcW(hwnd, msg, wp, lp);
+        }
+    };
+
+    HINSTANCE hInst = GetModuleHandleW(nullptr);
+    static bool msgBoxReg = false;
+    if (!msgBoxReg) {
+        WNDCLASSEXW wc{};
+        wc.cbSize = sizeof(wc);
+        wc.lpfnWndProc = dlgProc;
+        wc.hInstance = hInst;
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        wc.style = CS_DROPSHADOW;
+        wc.lpszClassName = L"FluidCursorFluentMsgBoxClass";
+        if (RegisterClassExW(&wc) != 0 || GetLastError() == ERROR_CLASS_ALREADY_EXISTS) msgBoxReg = true;
+    }
+
+    RECT anchorR{};
+    if (owner && IsWindow(owner) && IsWindowVisible(owner)) {
+        GetWindowRect(owner, &anchorR);
+    } else {
+        POINT cur{};
+        GetCursorPos(&cur);
+        HMONITOR mon = MonitorFromPoint(cur, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO mi{ sizeof(mi) };
+        if (GetMonitorInfoW(mon, &mi)) anchorR = mi.rcWork;
+        else anchorR = { 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
+    }
+    const int x = (anchorR.left + anchorR.right - dlgW) / 2;
+    const int y = (anchorR.top + anchorR.bottom - dlgH) / 2;
+
+    // Only attach Win32 owner / modal disable when owner belongs to the calling UI thread
+    // (prevents cross-thread Win32 input-queue deadlocks when called from background workers).
+    const bool sameThreadOwner =
+        owner && IsWindow(owner) && (GetWindowThreadProcessId(owner, nullptr) == GetCurrentThreadId());
+    HWND validOwner = sameThreadOwner ? owner : nullptr;
+    st.hwnd = CreateWindowExW(
+        WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+        L"FluidCursorFluentMsgBoxClass",
+        titleText.c_str(),
+        WS_POPUP,
+        x, y, dlgW, dlgH,
+        validOwner, nullptr, hInst, &st);
+
+    if (st.hwnd) {
+        const DWORD cp = DWMWCP_ROUND;
+        DwmSetWindowAttribute(st.hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &cp, sizeof(cp));
+        const COLORREF bCol = st.darkMode ? RGB(58, 58, 66) : RGB(218, 221, 230);
+        DwmSetWindowAttribute(st.hwnd, 34 /* DWMWA_BORDER_COLOR */, &bCol, sizeof(bCol));
+
+        if (validOwner) EnableWindow(validOwner, FALSE);
+        ShowWindow(st.hwnd, SW_SHOW);
+        SetForegroundWindow(st.hwnd);
+        SetFocus(st.hwnd);
+
+        MSG msg{};
+        while (!st.done && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+            if (msg.message == WM_QUIT) {
+                PostQuitMessage(static_cast<int>(msg.wParam));
+                break;
+            }
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+
+        if (validOwner && IsWindow(validOwner)) {
+            EnableWindow(validOwner, TRUE);
+            SetForegroundWindow(validOwner);
+        }
+        DestroyWindow(st.hwnd);
+    }
+
+    if (startedGdip) Gdiplus::GdiplusShutdown(gdipToken);
+    return st.result;
 }
 
 } // namespace fc

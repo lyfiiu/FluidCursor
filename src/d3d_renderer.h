@@ -9,6 +9,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -71,6 +72,14 @@ public:
     // Render-thread window policy updates (zero cross-thread Win32k contention).
     // Returns true if the display affinity actually changed and requires a fresh commit.
     bool SetCaptureExclusion(bool excludeFromCapture);
+    // True ONLY when WDA_EXCLUDEFROMCAPTURE is verified active on the live overlay window(s).
+    // On Win10 where ULW_ALPHA rejects WDA_EXCLUDEFROMCAPTURE, this triggers the lazy
+    // DirectComposition (WS_EX_NOREDIRECTIONBITMAP) presenter so Snipaste/PixPin/BitBlt
+    // genuinely exclude FluidCursor and BackdropSampler never self-captures (#89).
+    bool IsCaptureExclusionActive() const { return captureExclusionActive_; }
+    bool IsDCompPresenterActive() const { return dcompMode_; }
+    // Diagnostic/test hook to exercise the Win10 DirectComposition presenter path on Win11.
+    void SetForceDCompCaptureExclusionForTest(bool force) { forceDCompForTest_ = force; }
     void SetOverlaySuspended(bool suspended);
     void RefreshOverlayTopmost();
 
@@ -120,11 +129,18 @@ private:
     static LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
     static bool RegisterOverlayClass(HINSTANCE hInstance);
 
+    struct DCompState;
+
     HWND CreateSingleOverlayWindow();
     bool EnsureOverlayWindowCount(size_t count);
     bool EnsureDibCapacity(int reqW, int reqH);
     void ReleaseDib();
     bool CommitLayeredWindow(size_t windowIdx, POINT ptDst, SIZE sz, bool moveOnly);
+    bool CommitDCompWindow(size_t windowIdx, POINT ptDst, SIZE sz, bool moveOnly);
+    bool EnableDCompCaptureExclusionMode();
+    void DisableDCompCaptureExclusionMode(bool recreateLayeredWindow);
+    void ReleaseDCompState();
+    bool BindDCompSlot(size_t windowIdx, HWND hwnd);
     void SubmitTransparentOneByOne(size_t windowIdx);
     void SubmitAllTransparent();
 
@@ -150,6 +166,11 @@ private:
     int dibH_ = 0;
 
     bool excludeFromCapture_ = false;
+    bool captureExclusionActive_ = false;
+    bool dcompMode_ = false;
+    bool dcompInitFailed_ = false;
+    bool forceDCompForTest_ = false;
+    std::unique_ptr<DCompState> dcomp_;
     bool hasMirroredVirtualDisplay_ = false;
     ULONGLONG smallDemandSinceMs_ = 0;
     ULONGLONG lastTopologyMissRefreshMs_ = 0;
@@ -181,6 +202,8 @@ private:
         float arrowOpacity = 0.0f;
         float glowStrength = 0.0f;
         float glowWidth = 1.0f;
+        float shadowOpacity = 0.30f;
+        float shadowBlur = 1.0f;
         float dpiScale = 0.0f;
         float clickScale = 0.0f;
         float arrowAngle = 0.0f;
@@ -192,6 +215,7 @@ private:
         std::string customAccentHex;
         std::string customGlowColor2Hex;
         std::string customTrailHex;
+        std::string customShadowHex;
     } staticCache_;
 };
 

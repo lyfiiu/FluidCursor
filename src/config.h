@@ -7,8 +7,8 @@
 
 namespace fc {
 
-inline constexpr const wchar_t* kAppVersionW = L"2.8.0";
-inline constexpr const char* kAppVersionA = "2.8.0";
+inline constexpr const wchar_t* kAppVersionW = L"2.9.0";
+inline constexpr const char* kAppVersionA = "2.9.0";
 
 // Standard upper-left pointer rest orientation (-116 deg in screen Y-down coords)
 inline constexpr float kRestAngleRad = -2.0245819f;
@@ -59,6 +59,12 @@ enum class CapsLockPos : int {
     Cursor       = 2  // Follow near mouse cursor
 };
 
+enum class UiThemeMode : int {
+    System = 0,       // Follow Windows system dark/light theme
+    Light  = 1,       // Always Light mode
+    Dark   = 2        // Always Dark mode
+};
+
 enum class ParamId : int {
     ArrowSize = 0,
     GlowWidth,
@@ -76,6 +82,8 @@ enum class ParamId : int {
     CustomSkinOffsetY,
     ArrowOpacityPct,
     ShakeMaxScale,
+    ShadowOpacityPct,
+    ShadowBlurPct,
     Count
 };
 
@@ -101,7 +109,9 @@ constexpr ParamRange kParamRanges[static_cast<int>(ParamId::Count)] = {
     { -60.0f,   60.0f,  1.0f }, // CustomSkinOffsetX (px)
     { -60.0f,   60.0f,  1.0f }, // CustomSkinOffsetY (px)
     {  20.0f,  100.0f,  1.0f }, // ArrowOpacity (%)
-    {   1.5f,    4.5f,  0.1f }  // ShakeMaxScale (x)
+    {   1.5f,    4.5f,  0.1f }, // ShakeMaxScale (x)
+    {   0.0f,  100.0f,  2.0f }, // ShadowOpacityPct (%)
+    {  40.0f,  250.0f,  5.0f }  // ShadowBlurPct (%)
 };
 
 struct ColorRGBA {
@@ -147,6 +157,8 @@ struct SavedProfile {
     float arrowOpacity = 0.94f;
     float glowStrength = 0.14f;
     float glowWidth = 1.0f;
+    float shadowOpacity = 0.30f;
+    float shadowBlur = 1.0f;
     float trailWidth = 16.0f;
     float trailDurationMs = 145.0f;
     float trailOpacity = 0.46f;
@@ -159,6 +171,7 @@ struct SavedProfile {
     std::string customAccentHex = "#FFFFFF";
     std::string customGlowColor2Hex = "";
     std::string customTrailHex = "#EBF2FF";
+    std::string customShadowHex = "";
     std::string customSkinPath = "";
     float customSkinOffsetX = 0.0f;
     float customSkinOffsetY = 0.0f;
@@ -221,16 +234,23 @@ struct AppConfig {
     CapsLockPos capsLockIndicatorPos = CapsLockPos::BottomCenter;
     float glowStrength = 0.14f;
     float glowWidth = 1.0f;           // Outer glow / halo thickness multiplier [0.30..3.00]
+    float shadowOpacity = 0.30f;      // Drop shadow opacity [0.0..1.0] (0 = off)
+    float shadowBlur = 1.0f;          // Drop shadow softness/spread multiplier [0.40..2.50]
     bool sparkParticles = false;      // Emit short-lived sparks behind fast pointer movement
     float autoHideDelaySec = 0.0f;    // 0 = disabled; >0 = smoothly fade out cursor after N idle seconds
     int maxTrailNodes = 48;           // 12..128 spline nodes (higher = zero segmentation on fast wide arcs)
     std::vector<std::string> disabledProcesses; // Foreground process names where FluidCursor pauses automatically
+
+    // UI & persistence preferences
+    bool autoSaveConfig = true;       // Automatically persist Settings panel edits to config.json
+    UiThemeMode uiTheme = UiThemeMode::System; // Settings & popup theme: System / Light / Dark
 
     // Explicit HEX colors (synchronized transparently by ApplyPreset; edited directly without visual jumps)
     std::string customColorHex = "#2E3645";
     std::string customAccentHex = "#FFFFFF";
     std::string customGlowColor2Hex = "";
     std::string customTrailHex = "#EBF2FF";
+    std::string customShadowHex = ""; // Empty = clean automatic shadow tint; #RRGGBB = custom shadow color
 
     // Optional path to user-imported .cur / .ani / .png cursor skin or folder (active when cursorStyle == CustomSkin)
     std::string customSkinPath = "";
@@ -311,6 +331,10 @@ private:
 const wchar_t* CapsLockPosDisplayName(CapsLockPos pos);
 std::string CapsLockPosKeyName(CapsLockPos pos);
 CapsLockPos ParseCapsLockPosKey(const std::string& key);
+
+const wchar_t* UiThemeModeDisplayName(UiThemeMode mode);
+std::string UiThemeModeKeyName(UiThemeMode mode);
+UiThemeMode ParseUiThemeModeKey(const std::string& key);
 
 const wchar_t* PresetDisplayName(ThemePreset preset);
 const wchar_t* PresetShortSubtitle(ThemePreset preset);

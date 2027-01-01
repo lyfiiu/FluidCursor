@@ -24,9 +24,7 @@ function Check([bool]$ok, [string]$message) {
 $promptKeys = @(
     'A saved preset with this name already exists. Overwrite it with the current settings?',
     'Delete this saved preset?',
-    'Delete preset',
-    'Apply this saved preset? This replaces the current settings and clears the Undo history.',
-    'Apply preset'
+    'Delete preset'
 )
 
 # Reads the string value of one flat "key": "value" line from a catalog, or $null.
@@ -92,11 +90,6 @@ foreach ($key in @('A saved preset with this name already exists. Overwrite it w
 foreach ($key in @('Delete preset', 'Save preset')) {
     Check ($settingsSource.Contains('fc::i18n::Tr(L"' + $key + '")')) ("settings prompt title uses Tr(): " + $key)
 }
-foreach ($key in @('Apply this saved preset? This replaces the current settings and clears the Undo history.',
-                   'Apply preset')) {
-    Check ($mainSource.Contains('fc::i18n::Tr(L"' + $key + '")')) ("tray prompt uses Tr(): " + $key)
-}
-
 # The confirmation points must precede the destructive call they guard.
 $deleteAt = $settingsSource.IndexOf('L"Delete this saved preset?"')
 $deleteCallAt = $settingsSource.IndexOf('currentCfg_.DeleteUserPreset(idx)')
@@ -106,13 +99,10 @@ $overwriteAt = $settingsSource.IndexOf('L"A saved preset with this name already 
 $saveCallAt = $settingsSource.IndexOf('currentCfg_.SaveOrUpdateUserPreset(rawName)')
 Check ($overwriteAt -ge 0) "settings_ui.cpp asks before replacing a same-name preset"
 Check ($overwriteAt -ge 0 -and $saveCallAt -gt $overwriteAt) "overwrite prompt is evaluated before saving the preset"
-$applyPromptAt = $mainSource.IndexOf('L"Apply this saved preset?')
-$trayApplyAt = $mainSource.IndexOf('configMgr_->Mutable().ApplyUserPreset(idx)')
-Check ($applyPromptAt -ge 0) "main.cpp asks before applying a preset from the tray"
-Check ($applyPromptAt -ge 0 -and $trayApplyAt -gt $applyPromptAt) "tray apply prompt is evaluated before ApplyUserPreset"
-# The menu still applies and overwrites without a prompt because Settings Undo covers them.
+# Preset switching (both Settings menu and tray menu) remains instant with no confirmation popup.
 Check ($settingsSource.Contains('if (currentCfg_.ApplyUserPreset(cmd - 1)) {')) "menu apply remains direct (Undo covers it)"
 Check (-not $settingsSource.Contains('ApplyUserPreset(cmd - 1)) {' + "`n" + '            MessageBoxW')) "menu apply has no prompt"
+Check (-not $mainSource.Contains('L"Apply this saved preset?')) "tray apply remains direct without popup confirmation"
 
 Write-Host ("User preset prompt checks: " + $checks + " checks, " + $failures + " failures")
 if ($failures -gt 0) { exit 1 }

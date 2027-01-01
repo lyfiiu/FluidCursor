@@ -67,10 +67,13 @@ private:
         float arrowOpacity = -1.0f;
         float glowStrength = -1.0f;
         float glowWidth = -1.0f;
+        float shadowOpacity = -1.0f;
+        float shadowBlur = -1.0f;
         std::string customColorHex;
         std::string customAccentHex;
         std::string customGlowColor2Hex;
         std::string customTrailHex;
+        std::string customShadowHex;
 
         bool Matches(const AppConfig& cfg) const {
             return preset == cfg.preset && basePreset == cfg.basePreset &&
@@ -78,10 +81,13 @@ private:
                    arrowOpacity == cfg.arrowOpacity &&
                    glowStrength == cfg.glowStrength &&
                    glowWidth == cfg.glowWidth &&
+                   shadowOpacity == cfg.shadowOpacity &&
+                   shadowBlur == cfg.shadowBlur &&
                    customColorHex == cfg.customColorHex &&
                    customAccentHex == cfg.customAccentHex &&
                    customGlowColor2Hex == cfg.customGlowColor2Hex &&
-                   customTrailHex == cfg.customTrailHex;
+                   customTrailHex == cfg.customTrailHex &&
+                   customShadowHex == cfg.customShadowHex;
         }
     };
 

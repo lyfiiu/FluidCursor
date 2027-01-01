@@ -336,7 +336,7 @@ int main() {
             CHECK(std::abs(wt.arrowShadow.r - 0.45f) < 0.01f);
             CHECK(std::abs(wt.arrowShadow.g - 0.45f) < 0.01f);
             CHECK(std::abs(wt.arrowShadow.b - 0.45f) < 0.01f);
-            CHECK(std::abs(wt.arrowShadow.a - 0.38f) < 0.01f);
+            CHECK(std::abs(wt.arrowShadow.a - 0.28f) < 0.01f);
             CHECK(std::abs(wt.trailEdge.r - 1.0f) < 0.01f);
             CHECK(std::abs(wt.trailEdge.g - 1.0f) < 0.01f);
             CHECK(std::abs(wt.trailEdge.b - 1.0f) < 0.01f);
@@ -352,15 +352,29 @@ int main() {
             cyanFixed.SyncPresetFromValues();
             const fc::ThemeColors ct = cyanFixed.ResolveTheme();
             CHECK(ct.arrowShadow.b > ct.arrowShadow.r + 0.25f);
-            CHECK(std::abs(ct.arrowShadow.a - 0.38f) < 0.01f);
+            CHECK(std::abs(ct.arrowShadow.a - 0.28f) < 0.01f);
             CHECK(ct.trailEdge.b > ct.trailEdge.r + 0.50f);
             CHECK(std::abs(ct.trailEdge.a - 0.48f) < 0.01f);
 
-            // Default Invert with active invertMode still keeps crisp dual-polarity dark outline/shadow
+            // Default Invert with active invertMode keeps crisp dual-polarity outline/shadow
             fc::AppConfig defInvert{};
             const fc::ThemeColors inv = defInvert.ResolveTheme();
-            CHECK(inv.arrowShadow.a > 0.50f);
+            CHECK(inv.arrowShadow.a > 0.40f && inv.arrowShadow.a > wt.arrowShadow.a + 0.10f);
             CHECK(inv.trailEdge.r < 0.15f && inv.trailEdge.g < 0.15f && inv.trailEdge.b < 0.20f);
+
+            // v2.9 customizable shadow: 0% disables completely, custom hex overrides color, blur clamps
+            fc::AppConfig noShadow = whiteFixed;
+            noShadow.shadowOpacity = 0.0f;
+            CHECK(noShadow.ResolveTheme().arrowShadow.a <= 0.001f);
+
+            fc::AppConfig customShadow = whiteFixed;
+            customShadow.customShadowHex = "#3366CC";
+            customShadow.shadowOpacity = 0.65f;
+            const fc::ThemeColors cs = customShadow.ResolveTheme();
+            CHECK(std::abs(cs.arrowShadow.r - 0.20f) < 0.02f);
+            CHECK(std::abs(cs.arrowShadow.g - 0.40f) < 0.02f);
+            CHECK(std::abs(cs.arrowShadow.b - 0.80f) < 0.02f);
+            CHECK(std::abs(cs.arrowShadow.a - 0.65f) < 0.01f);
         }
 
         fs::remove_all(tmpDir, ec);

@@ -82,6 +82,7 @@ public:
         Slider,
         EngineCard,
         CapsPosSeg,
+        UiThemeSeg,
         HotkeyPill,
         ActionButton
     };
@@ -104,6 +105,10 @@ private:
 
     void RefreshSystemTheme();
     void ApplyWindowTheme();
+    void SyncDialogLabels() const;
+    void SaveNow();
+    bool ConfirmDiscardOrSaveBeforeClose();
+    int EffectivePreviewHover(ULONGLONG nowMs) const;
     void EnsurePreviewBitmaps();
     void RebuildLayout();
     void RecomputeHoverFromCursor();
@@ -200,13 +205,25 @@ private:
     bool trackingMouse_ = false;
     bool previewTimerRunning_ = false;
 
-    // Live 60 FPS animated effect preview engine
+    // Live 60 FPS animated effect preview engine (strictly continuous: never teleports!)
     MotionEngine previewMotion_;
     MotionSnapshot previewSnap_;
+    bool previewMotionInit_ = false;
+    float previewCurX_ = 0.0f;
+    float previewCurY_ = 0.0f;
+    float previewBlendStartX_ = 0.0f;
+    float previewBlendStartY_ = 0.0f;
+    double previewBlendElapsed_ = 1.0;
+    double previewBlendDur_ = 0.24;
     double previewClockSec_ = 1.35;
     double previewDemoElapsed_ = 1.35;
     double previewLastTickSec_ = 0.0;
     int previewLastDemoKey_ = -1;
+    int previewLastPattern_ = -1;
+    int previewPendingPattern_ = -1;
+    ULONGLONG previewPendingSinceMs_ = 0;
+    int previewHoldHoverIndex_ = -1;
+    ULONGLONG previewHoldUntilMs_ = 0;
     bool previewPrevDown_ = false;
     std::unique_ptr<Gdiplus::Bitmap> livePreviewBmp_;
     std::vector<uint8_t> previewOverlayBuf_;
@@ -214,10 +231,13 @@ private:
     int previewBackdropW_ = 0;
     int previewBackdropH_ = 0;
     bool previewBackdropSplit_ = false;
+    bool previewBackdropDark_ = true;
 
     SettingsCallbacks callbacks_{};
     AppConfig currentCfg_{};
     AppConfig committedCfg_{};
+    AppConfig diskSavedCfg_{};
+    bool hasUnsavedChanges_ = false;
     std::vector<AppConfig> history_;
     bool currentEnabled_ = true;
     bool currentAutoStart_ = false;

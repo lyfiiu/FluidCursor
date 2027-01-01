@@ -102,7 +102,7 @@ final class TunerWindowController: NSObject, NSWindowDelegate {
                          styleMask: [.titled, .closable],
                          backing: .buffered,
                          defer: false)
-        let ver = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.8.0"
+        let ver = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.9.0"
         w.title = "FluidCursor v\(ver) 设置"
         w.isReleasedWhenClosed = false
         w.delegate = self

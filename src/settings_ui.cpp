@@ -106,7 +106,8 @@ enum ToggleId : int {
     TGL_ENABLE_TRAIL   = 14,
     TGL_ENABLE_MORPH   = 15,
     TGL_BREATHING      = 17,
-    TGL_CAPSLOCK_OSD   = 19
+    TGL_CAPSLOCK_OSD   = 19,
+    TGL_AUTO_SAVE      = 20
 };
 
 enum Page : int { PointerPage, TrailPage, MotionPage, RenderingPage, SystemPage, PageCount };
@@ -128,7 +129,9 @@ enum ActionId : int {
     ACT_RETRY_SAVE      = 13,
     ACT_USE_FIXED       = 14,
     ACT_EXCLUSIONS      = 15,
-    ACT_RESET_GRADIENT  = 16
+    ACT_RESET_GRADIENT  = 16,
+    ACT_SAVE_NOW        = 17,
+    ACT_RESET_SHADOW    = 18
 };
 
 enum SliderId : int {
@@ -148,6 +151,8 @@ enum SliderId : int {
     SLD_SKIN_OFF_Y,
     SLD_ARROW_OPACITY,
     SLD_SHAKE_SCALE,
+    SLD_SHADOW_OPACITY,
+    SLD_SHADOW_BLUR,
     SLD_COUNT
 };
 
@@ -173,7 +178,9 @@ constexpr SliderSpec kSliderSpecs[SLD_COUNT] = {
     { L"Skin offset X",       ParamId::CustomSkinOffsetX,    true  },
     { L"Skin offset Y",       ParamId::CustomSkinOffsetY,    true  },
     { L"Pointer opacity",     ParamId::ArrowOpacityPct,      true  },
-    { L"Shake zoom",          ParamId::ShakeMaxScale,        true  }
+    { L"Shake zoom",          ParamId::ShakeMaxScale,        true  },
+    { L"Shadow opacity",      ParamId::ShadowOpacityPct,     true  },
+    { L"Shadow softness",     ParamId::ShadowBlurPct,        true  }
 };
 
 inline const ParamRange& SliderRange(int sliderId) {
@@ -271,31 +278,31 @@ Palette MakePalette(bool dark, COLORREF accentRef) {
         };
     }
     return {
-        Gdiplus::Color(255, 242, 242, 245), // railBg (#F2F2F5 calm neutral)
-        Gdiplus::Color(255, 226, 226, 232), // railDivider
-        Gdiplus::Color(255, 248, 248, 250), // canvasBg (#F8F8FA crisp alabaster)
+        Gdiplus::Color(255, 240, 242, 247), // railBg (#F0F2F7 soft mist neutral)
+        Gdiplus::Color(255, 222, 226, 235), // railDivider
+        Gdiplus::Color(255, 246, 247, 251), // canvasBg (#F6F7FB airy alabaster)
         Gdiplus::Color(255, 255, 255, 255), // cardBg (#FFFFFF)
-        Gdiplus::Color(255, 226, 226, 232), // cardBorder
-        Gdiplus::Color(255, 243, 243, 246), // tileBg
-        Gdiplus::Color(255, 233, 233, 239), // tileHover
-        Gdiplus::Color(255, 210, 210, 220), // tileBorder
-        Gdiplus::Color(255, 20, 20, 24),    // previewBg
+        Gdiplus::Color(255, 220, 224, 234), // cardBorder
+        Gdiplus::Color(255, 242, 244, 249), // tileBg
+        Gdiplus::Color(255, 232, 236, 244), // tileHover
+        Gdiplus::Color(255, 202, 209, 222), // tileBorder
+        Gdiplus::Color(255, 205, 214, 228), // previewBg (#CDD6E4 cool frosted mist-slate, crisp contrast for light pointers/trails, zero harsh black!)
         Gdiplus::Color(255, ar, ag, ab),    // dynamic Windows system accent
         Gdiplus::Color(24, ar, ag, ab),     // accentSoft
         Gdiplus::Color(220, ar, ag, ab),    // accentBorder
         Gdiplus::Color(255, 24, 24, 27),    // textPrimary (#18181B)
         Gdiplus::Color(255, 82, 82, 91),    // textSecondary (#52525B)
         Gdiplus::Color(255, 113, 113, 122), // textMuted (#71717A)
-        Gdiplus::Color(255, 216, 216, 224), // trackBg
-        Gdiplus::Color(255, 244, 244, 247), // toggleOffBg
-        Gdiplus::Color(255, 134, 134, 146), // toggleOffBorder
+        Gdiplus::Color(255, 214, 219, 230), // trackBg
+        Gdiplus::Color(255, 244, 245, 249), // toggleOffBg
+        Gdiplus::Color(255, 134, 138, 152), // toggleOffBorder
         Gdiplus::Color(255, 255, 255, 255), // toggleThumb
-        Gdiplus::Color(255, 86, 86, 98),    // toggleThumbOff
+        Gdiplus::Color(255, 86, 90, 104),   // toggleThumbOff
         Gdiplus::Color(255, 21, 128, 61),   // success
         Gdiplus::Color(24, 22, 163, 74),    // successSoft
         Gdiplus::Color(68, 16, 16, 24),     // floating panel shadow
-        RGB(242, 242, 245),
-        RGB(226, 226, 232)
+        RGB(240, 242, 247),
+        RGB(220, 224, 234)
     };
 }
 
@@ -460,6 +467,8 @@ float GetSliderValue(const AppConfig& cfg, int sliderId) {
     case SLD_SKIN_OFF_X:    return cfg.customSkinOffsetX;
     case SLD_SKIN_OFF_Y:    return cfg.customSkinOffsetY;
     case SLD_SHAKE_SCALE:   return cfg.shakeMaxScale;
+    case SLD_SHADOW_OPACITY:return cfg.shadowOpacity * 100.0f;
+    case SLD_SHADOW_BLUR:   return cfg.shadowBlur * 100.0f;
     default:                return 0.0f;
     }
 }
@@ -492,6 +501,8 @@ void SetSliderValue(AppConfig& cfg, int sliderId, float val) {
     case SLD_SKIN_OFF_X:    cfg.customSkinOffsetX = std::clamp(std::round(val), -60.0f, 60.0f); break;
     case SLD_SKIN_OFF_Y:    cfg.customSkinOffsetY = std::clamp(std::round(val), -60.0f, 60.0f); break;
     case SLD_SHAKE_SCALE:   cfg.shakeMaxScale = std::clamp(std::round(val * 10.0f) * 0.1f, 1.5f, 4.5f); break;
+    case SLD_SHADOW_OPACITY:cfg.shadowOpacity = std::clamp(std::round(val) / 100.0f, 0.0f, 1.0f); break;
+    case SLD_SHADOW_BLUR:   cfg.shadowBlur = std::clamp(std::round(val) / 100.0f, 0.40f, 2.50f); break;
     default: break;
     }
 }
@@ -547,6 +558,13 @@ std::wstring FormatSliderValue(const AppConfig& cfg, int sliderId) {
         break;
     case SLD_SHAKE_SCALE:
         std::swprintf(buf, 32, L"%.1fx", cfg.shakeMaxScale);
+        break;
+    case SLD_SHADOW_OPACITY:
+        if (cfg.shadowOpacity <= 0.005f) return fc::i18n::Tr(L"Off");
+        std::swprintf(buf, 32, L"%d%%", static_cast<int>(std::lround(cfg.shadowOpacity * 100.0f)));
+        break;
+    case SLD_SHADOW_BLUR:
+        std::swprintf(buf, 32, L"%d%%", static_cast<int>(std::lround(cfg.shadowBlur * 100.0f)));
         break;
     default:
         break;
@@ -683,7 +701,10 @@ DemoSpec BuildDemoSpec(const AppConfig& baseCfg, const std::vector<SettingsUI::H
             spec.badge = fc::i18n::Tr(L"Trail");
         } else {
             spec.pattern = DemoPattern::PointerInspect;
-            spec.badge = (id == 0) ? fc::i18n::Tr(L"Pointer") : (id == 1 ? fc::i18n::Tr(L"Glow") : fc::i18n::Tr(L"Glow 2"));
+            spec.badge = (id == 0) ? fc::i18n::Tr(L"Pointer")
+                       : (id == 1) ? fc::i18n::Tr(L"Glow")
+                       : (id == 2) ? fc::i18n::Tr(L"Glow 2")
+                                   : fc::i18n::Tr(L"Shadow");
         }
         break;
 
@@ -766,6 +787,8 @@ DemoSpec BuildDemoSpec(const AppConfig& baseCfg, const std::vector<SettingsUI::H
         case SLD_ARROW_OPACITY:
         case SLD_ARROW_SIZE:
         case SLD_GLOW_WIDTH:
+        case SLD_SHADOW_OPACITY:
+        case SLD_SHADOW_BLUR:
             spec.pattern = DemoPattern::PointerInspect;
             break;
         case SLD_SKIN_OFF_X:
@@ -841,7 +864,7 @@ void EvaluateDemoPose(DemoPattern pattern, double elapsed, float w, float h, flo
         const float phase = static_cast<float>(std::fmod(elapsed, 0.88));
         outX = cx + std::sin(static_cast<float>(elapsed) * 0.9f) * (6.0f * dpiScale);
         outY = cy;
-        outLeftDown = (phase < 0.09f);
+        outLeftDown = (phase >= 0.22f && phase < 0.31f);
         break;
     }
     case DemoPattern::InvertSplit: {
@@ -858,24 +881,25 @@ void EvaluateDemoPose(DemoPattern pattern, double elapsed, float w, float h, flo
         break;
     }
     case DemoPattern::SpeedGradient: {
-        // Alternates slow cruise (~400 DIP/s) and blistering whip (~3000 DIP/s) so speed color surge pops unmistakably
-        const float period = 1.90f;
+        // Alternates slow cruise (~400 DIP/s) and blistering whip (~3000 DIP/s) in a closed C1-continuous loop
+        const float period = 2.00f;
         const float ph = static_cast<float>(std::fmod(elapsed, period));
         if (ph < 0.95f) {
-            const float u = ph / 0.95f;
+            const float u = easeInOut(ph / 0.95f);
             outX = w * 0.12f + (w * 0.76f) * u;
             outY = cy + std::sin(u * 3.14159265f) * (ampY * 0.65f);
-        } else if (ph < 1.24f) {
-            const float u = easeInOut((ph - 0.95f) / 0.29f);
+        } else if (ph < 1.25f) {
+            const float u = easeInOut((ph - 0.95f) / 0.30f);
             outX = w * 0.88f - (w * 0.76f) * u;
             outY = cy - std::sin(u * 3.14159265f) * (ampY * 1.15f);
-        } else if (ph < 1.53f) {
-            const float u = easeInOut((ph - 1.24f) / 0.29f);
+        } else if (ph < 1.55f) {
+            const float u = easeInOut((ph - 1.25f) / 0.30f);
             outX = w * 0.12f + (w * 0.76f) * u;
             outY = cy + std::sin(u * 3.14159265f) * (ampY * 1.15f);
         } else {
-            outX = w * 0.12f;
-            outY = cy;
+            const float u = easeInOut((ph - 1.55f) / 0.45f);
+            outX = w * 0.88f - (w * 0.76f) * u;
+            outY = cy - std::sin(u * 3.14159265f) * (ampY * 0.45f);
         }
         break;
     }
@@ -936,15 +960,17 @@ void EvaluateDemoPose(DemoPattern pattern, double elapsed, float w, float h, flo
         break;
     }
     case DemoPattern::ShakeLocateDemo: {
-        // Genuine >=5 reversals with ~160 DIP strokes (~930 DIP > 460 DIP threshold within 0.55s)
-        // so MotionEngine triggers full 2.45x shake enlargement centered cleanly in the stage!
+        // Genuine >=5 reversals with smooth sine bell envelope (exact 0 position & 0 velocity at start/end!)
+        // so MotionEngine triggers full ~2.5x shake enlargement with zero snap!
         const float period = 2.40f;
         const float ph = static_cast<float>(std::fmod(elapsed, period));
         const float shakeCy = h * 0.34f;
-        if (ph < 0.72f) {
-            const float ampShake = std::min(w * 0.34f, 82.0f * dpiScale);
-            outX = cx + std::sin(ph * 6.2831853f * 5.0f) * ampShake;
-            outY = shakeCy + std::sin(ph * 6.2831853f * 2.5f) * (5.0f * dpiScale);
+        if (ph >= 0.14f && ph < 0.94f) {
+            const float u = (ph - 0.14f) / 0.80f;
+            const float env = std::sin(u * 3.14159265f);
+            const float ampShake = std::min(w * 0.36f, 88.0f * dpiScale) * std::min(1.0f, env * 1.35f);
+            outX = cx + std::sin(u * 6.2831853f * 4.0f) * ampShake;
+            outY = shakeCy + std::sin(u * 6.2831853f * 2.0f) * (5.0f * dpiScale) * env;
         } else {
             outX = cx;
             outY = shakeCy;
@@ -1194,8 +1220,17 @@ float SettingsUI::Sf(float dip) const {
     return dip * (static_cast<float>(dpi_) / 96.0f);
 }
 
+void SettingsUI::SyncDialogLabels() const {
+    SetFluentDialogButtonLabels(
+        fc::i18n::Tr(L"OK"),
+        fc::i18n::Tr(L"Yes"),
+        fc::i18n::Tr(L"No"),
+        fc::i18n::Tr(L"Cancel"));
+}
+
 void SettingsUI::RefreshSystemTheme() {
-    darkMode_ = QueryWindowsDarkMode();
+    SetFluentThemeMode(static_cast<int>(currentCfg_.uiTheme));
+    darkMode_ = ResolveFluentDarkMode();
     systemAccent_ = QueryWindowsSystemAccent(darkMode_);
 }
 
@@ -1224,8 +1259,11 @@ void SettingsUI::ShowOrFocus(
     callbacks_ = callbacks;
     currentEnabled_ = enabled;
     AdoptConfig(cfg);
+    diskSavedCfg_ = cfg;
+    hasUnsavedChanges_ = false;
     currentAutoStart_ = autoStart;
     currentUIAccess_ = uiAccessActive;
+    SyncDialogLabels();
 
     if (IsOpen()) {
         RefreshSystemTheme();
@@ -1336,10 +1374,22 @@ void SettingsUI::ShowOrFocus(
 
 void SettingsUI::SyncFromState(bool enabled, const AppConfig& cfg, bool autoStart, bool uiAccessActive) {
     currentEnabled_ = enabled;
+    const UiThemeMode prevTheme = currentCfg_.uiTheme;
+    const bool cfgChanged = (cfg != currentCfg_);
     AdoptConfig(cfg);
+    if (cfgChanged) {
+        diskSavedCfg_ = cfg;
+        hasUnsavedChanges_ = false;
+    }
     currentAutoStart_ = autoStart;
     currentUIAccess_ = uiAccessActive;
+    SyncDialogLabels();
     if (!IsOpen()) return;
+    if (prevTheme != currentCfg_.uiTheme) {
+        RefreshSystemTheme();
+        ApplyWindowTheme();
+        previewCacheKey_.clear();
+    }
     const std::wstring title = std::wstring(L"FluidCursor v") + kAppVersionW + fc::i18n::Tr(L" Settings");
     SetWindowTextW(hwnd_, title.c_str());
     EnsurePreviewBitmaps();
@@ -1359,7 +1409,6 @@ void SettingsUI::SetHotkeyConflicts(bool toggleConflict, bool settingsConflict) 
 
 void SettingsUI::SetConfigSaveState(bool saveFailed, bool autoSavePaused) {
     if (configSaveFailed_ == saveFailed && configAutoSavePaused_ == autoSavePaused) return;
-    previewLastDemoKey_ = -1;
     configSaveFailed_ = saveFailed;
     configAutoSavePaused_ = autoSavePaused;
     if (IsOpen()) {
@@ -1428,26 +1477,79 @@ void SettingsUI::SyncPreviewTimer() {
     }
 }
 
+int SettingsUI::EffectivePreviewHover(ULONGLONG nowMs) const {
+    const int direct = (previewHoverIndex_ >= 0) ? previewHoverIndex_ : hoverIndex_;
+    if (direct >= 0 && static_cast<size_t>(direct) < hitItems_.size()) {
+        return direct;
+    }
+    if (previewHoldHoverIndex_ >= 0 &&
+        static_cast<size_t>(previewHoldHoverIndex_) < hitItems_.size() &&
+        nowMs <= previewHoldUntilMs_) {
+        return previewHoldHoverIndex_;
+    }
+    return -1;
+}
+
 void SettingsUI::StepLivePreview(double dtSec) {
     const RECT sr = LivePreviewStageRect();
     const int sw = sr.right - sr.left;
     const int sh = sr.bottom - sr.top;
     if (sw <= 8 || sh <= 8) return;
 
+    const ULONGLONG nowMs = GetTickCount64();
     const float dpiScale = static_cast<float>(dpi_) / 96.0f;
-    const int demoHover = (previewHoverIndex_ >= 0) ? previewHoverIndex_ : hoverIndex_;
+    const int demoHover = EffectivePreviewHover(nowMs);
     const DemoSpec spec = BuildDemoSpec(currentCfg_, hitItems_, demoHover, activeSliderId_, activeTab_);
 
-    auto resetAndWarm = [&]() {
+    const auto findClosestPhase = [&](DemoPattern pat, float curX, float curY) -> double {
+        double period = 0.0;
+        switch (pat) {
+        case DemoPattern::AmbientLoop:    period = 3.00; break;
+        case DemoPattern::TrailSweep:     period = 6.283185307 / 6.2; break;
+        case DemoPattern::SparkArc:       period = 6.283185307 / 9.4; break;
+        case DemoPattern::InvertSplit:    period = 6.283185307 / 1.55; break;
+        case DemoPattern::PointerInspect: period = 6.283185307 / 1.4; break;
+        case DemoPattern::RainbowRest:    period = 6.283185307 / 1.15; break;
+        default:                          return 0.0; // event-driven demos start from phase 0
+        }
+        double bestT = 0.0;
+        float bestD2 = 1e30f;
+        constexpr int kSamples = 24;
+        for (int i = 0; i < kSamples; ++i) {
+            const double t = period * (static_cast<double>(i) / static_cast<double>(kSamples));
+            float tx = 0.0f, ty = 0.0f;
+            bool td = false;
+            EvaluateDemoPose(pat, t, static_cast<float>(sw), static_cast<float>(sh), dpiScale, tx, ty, td);
+            const float dx = tx - curX;
+            const float dy = ty - curY;
+            const float d2 = dx * dx + dy * dy;
+            if (d2 < bestD2) {
+                bestD2 = d2;
+                bestT = t;
+            }
+        }
+        return bestT;
+    };
+
+    // Cold initialization ONLY once when preview opens (never reset on hover/leave/pattern changes!).
+    if (!previewMotionInit_ || previewLastPattern_ < 0 || previewSnap_.dpiScale <= 0.01f) {
+        previewMotionInit_ = true;
         previewLastDemoKey_ = spec.key;
+        previewLastPattern_ = static_cast<int>(spec.pattern);
+        previewPendingPattern_ = -1;
         previewDemoElapsed_ = 0.0;
         previewPrevDown_ = false;
+        previewBlendElapsed_ = 1.0;
+        previewBlendDur_ = 0.24;
         float x0 = 0.0f, y0 = 0.0f;
         bool d0 = false;
         EvaluateDemoPose(spec.pattern, 0.0, static_cast<float>(sw), static_cast<float>(sh), dpiScale, x0, y0, d0);
         previewClockSec_ = 1.0;
+        previewCurX_ = x0;
+        previewCurY_ = y0;
+        previewBlendStartX_ = x0;
+        previewBlendStartY_ = y0;
         previewMotion_.Reset(x0, y0, previewClockSec_, dpiScale, CursorShape::Arrow);
-        // Warm up 18 frames (~0.30s) so the demo starts mid-action right away
         for (int k = 0; k < 18; ++k) {
             constexpr double step = 1.0 / 60.0;
             previewDemoElapsed_ += step;
@@ -1455,6 +1557,8 @@ void SettingsUI::StepLivePreview(double dtSec) {
             float px = 0.0f, py = 0.0f;
             bool down = false;
             EvaluateDemoPose(spec.pattern, previewDemoElapsed_, static_cast<float>(sw), static_cast<float>(sh), dpiScale, px, py, down);
+            previewCurX_ = px;
+            previewCurY_ = py;
             previewMotion_.PushSample(px, py, previewClockSec_);
             if (down != previewPrevDown_) {
                 previewMotion_.OnMouseButton(down, px, py, previewClockSec_);
@@ -1462,19 +1566,66 @@ void SettingsUI::StepLivePreview(double dtSec) {
             }
             previewMotion_.StepInto(previewClockSec_, dpiScale, spec.cfg, true, CursorShape::Arrow, previewSnap_);
         }
-    };
-
-    if (previewLastDemoKey_ != spec.key || previewSnap_.dpiScale <= 0.01f) {
-        resetAndWarm();
         return;
     }
 
+    const int wantPattern = static_cast<int>(spec.pattern);
+    if (wantPattern != previewLastPattern_) {
+        const bool immediateSwitch = (activeSliderId_ >= 0);
+        bool commitSwitch = immediateSwitch;
+        if (!immediateSwitch) {
+            if (previewPendingPattern_ != wantPattern) {
+                previewPendingPattern_ = wantPattern;
+                previewPendingSinceMs_ = nowMs;
+            }
+            if (nowMs - previewPendingSinceMs_ >= 55) {
+                commitSwitch = true;
+            }
+        }
+        if (commitSwitch) {
+            // Smooth C2-continuous trajectory handoff: NEVER call previewMotion_.Reset()!
+            // Capture exact current cursor position and glide smoothly into the new pattern.
+            previewLastPattern_ = wantPattern;
+            previewPendingPattern_ = -1;
+            previewBlendStartX_ = std::clamp(previewCurX_, 0.0f, static_cast<float>(sw));
+            previewBlendStartY_ = std::clamp(previewCurY_, 0.0f, static_cast<float>(sh));
+            previewDemoElapsed_ = findClosestPhase(spec.pattern, previewBlendStartX_, previewBlendStartY_);
+            float tx0 = 0.0f, ty0 = 0.0f;
+            bool td0 = false;
+            EvaluateDemoPose(spec.pattern, previewDemoElapsed_, static_cast<float>(sw), static_cast<float>(sh), dpiScale, tx0, ty0, td0);
+            const float dist = std::hypot(tx0 - previewBlendStartX_, ty0 - previewBlendStartY_);
+            previewBlendDur_ = std::clamp(0.16 + static_cast<double>(dist) / (1100.0 * std::max(dpiScale, 0.75f)), 0.16, 0.30);
+            previewBlendElapsed_ = 0.0;
+        }
+    } else {
+        previewPendingPattern_ = -1;
+    }
+
+    previewLastDemoKey_ = spec.key;
+
+    const DemoPattern activePat = static_cast<DemoPattern>(previewLastPattern_);
     const double clampedDt = std::clamp(dtSec, 0.002, 0.050);
     previewDemoElapsed_ += clampedDt;
     previewClockSec_ += clampedDt;
-    float px = 0.0f, py = 0.0f;
+
+    float tx = 0.0f, ty = 0.0f;
     bool down = false;
-    EvaluateDemoPose(spec.pattern, previewDemoElapsed_, static_cast<float>(sw), static_cast<float>(sh), dpiScale, px, py, down);
+    EvaluateDemoPose(activePat, previewDemoElapsed_, static_cast<float>(sw), static_cast<float>(sh), dpiScale, tx, ty, down);
+
+    float px = tx;
+    float py = ty;
+    if (previewBlendElapsed_ < previewBlendDur_) {
+        previewBlendElapsed_ = std::min(previewBlendDur_, previewBlendElapsed_ + clampedDt);
+        const float s = static_cast<float>(std::clamp(previewBlendElapsed_ / std::max(previewBlendDur_, 1e-4), 0.0, 1.0));
+        // Quintic smootherstep: exact 0 velocity & 0 acceleration at both endpoints -> 100% seamless glide!
+        const float alpha = s * s * s * (s * (s * 6.0f - 15.0f) + 10.0f);
+        px = previewBlendStartX_ + (tx - previewBlendStartX_) * alpha;
+        py = previewBlendStartY_ + (ty - previewBlendStartY_) * alpha;
+        if (s < 0.75f) down = false;
+    }
+
+    previewCurX_ = px;
+    previewCurY_ = py;
     previewMotion_.PushSample(px, py, previewClockSec_);
     if (down != previewPrevDown_) {
         previewMotion_.OnMouseButton(down, px, py, previewClockSec_);
@@ -1493,9 +1644,9 @@ void SettingsUI::DrawLivePreviewStage(
     const int sh = stageRect.bottom - stageRect.top;
     if (sw <= 8 || sh <= 8) return;
 
-    const int demoHover = (previewHoverIndex_ >= 0) ? previewHoverIndex_ : hoverIndex_;
+    const int demoHover = EffectivePreviewHover(GetTickCount64());
     const DemoSpec spec = BuildDemoSpec(currentCfg_, hitItems_, demoHover, activeSliderId_, activeTab_);
-    if (previewLastDemoKey_ != spec.key || previewSnap_.dpiScale <= 0.01f) {
+    if (previewLastPattern_ < 0 || previewSnap_.dpiScale <= 0.01f) {
         StepLivePreview(1.0 / 60.0);
     }
 
@@ -1508,11 +1659,14 @@ void SettingsUI::DrawLivePreviewStage(
          spec.pattern == DemoPattern::BreathingRest ||
          spec.pattern == DemoPattern::RainbowRest);
     const bool useSplitBackdrop = (spec.cfg.invertMode != InvertMode::Off) && !isGlowOrTrailDemo;
-    // Build/refresh the synthetic BackdropSnapshot matching our exact stage background pixels
-    if (previewBackdropW_ != sw || previewBackdropH_ != sh || previewBackdropSplit_ != useSplitBackdrop || !previewSplitBackdrop_.Valid()) {
+    // Build/refresh the synthetic BackdropSnapshot matching our exact stage background pixels (dark & light aware!)
+    if (previewBackdropW_ != sw || previewBackdropH_ != sh ||
+        previewBackdropSplit_ != useSplitBackdrop || previewBackdropDark_ != darkMode_ ||
+        !previewSplitBackdrop_.Valid()) {
         previewBackdropW_ = sw;
         previewBackdropH_ = sh;
         previewBackdropSplit_ = useSplitBackdrop;
+        previewBackdropDark_ = darkMode_;
         previewSplitBackdrop_.originX = 0;
         previewSplitBackdrop_.originY = 0;
         previewSplitBackdrop_.width = sw;
@@ -1523,21 +1677,32 @@ void SettingsUI::DrawLivePreviewStage(
         const int gridStep = std::max(8, S(16));
         for (int y = 0; y < sh; ++y) {
             for (int x = 0; x < sw; ++x) {
-                uint8_t r = 16, gr = 16, b = 20;
+                uint8_t r = darkMode_ ? 16 : 206;
+                uint8_t gr = darkMode_ ? 16 : 215;
+                uint8_t b = darkMode_ ? 20 : 229;
                 if (useSplitBackdrop) {
                     if (x < splitX) {
-                        // Deep neutral-indigo (top) / deep slate (bottom): clearly distinguishes Color vs B&W invert
-                        if (y < splitY) { r = 24; gr = 34; b = 64; }
-                        else            { r = 18; gr = 42; b = 46; }
-                        if ((x % gridStep == 0) && (y % gridStep == 0)) { r = 46; gr = 56; b = 82; }
+                        // Deep neutral-indigo (top) / deep slate (bottom); slightly softer charcoal-slate in Light Mode
+                        if (darkMode_) {
+                            if (y < splitY) { r = 24; gr = 34; b = 64; }
+                            else            { r = 18; gr = 42; b = 46; }
+                            if ((x % gridStep == 0) && (y % gridStep == 0)) { r = 46; gr = 56; b = 82; }
+                        } else {
+                            if (y < splitY) { r = 52; gr = 64; b = 92; }
+                            else            { r = 44; gr = 72; b = 78; }
+                            if ((x % gridStep == 0) && (y % gridStep == 0)) { r = 78; gr = 92; b = 118; }
+                        }
                     } else {
                         // Bright cool ivory (top) / warm alabaster (bottom): light luminance > 0.90
-                        if (y < splitY) { r = 228; gr = 236; b = 248; }
-                        else            { r = 248; gr = 234; b = 220; }
-                        if ((x % gridStep == 0) && (y % gridStep == 0)) { r = 200; gr = 206; b = 218; }
+                        if (y < splitY) { r = 232; gr = 239; b = 250; }
+                        else            { r = 250; gr = 238; b = 226; }
+                        if ((x % gridStep == 0) && (y % gridStep == 0)) { r = 204; gr = 211; b = 224; }
                     }
                 } else {
-                    if ((x % gridStep == 0) && (y % gridStep == 0)) { r = 38; gr = 38; b = 46; }
+                    if ((x % gridStep == 0) && (y % gridStep == 0)) {
+                        if (darkMode_) { r = 38; gr = 38; b = 46; }
+                        else           { r = 182; gr = 194; b = 212; }
+                    }
                 }
                 const size_t off = (static_cast<size_t>(y) * static_cast<size_t>(sw) + static_cast<size_t>(x)) * 4u;
                 previewSplitBackdrop_.bgra[off + 0] = b;
@@ -1712,25 +1877,35 @@ void SettingsUI::ReleasePreviewResources() {
     previewBackdropW_ = 0;
     previewBackdropH_ = 0;
     previewCacheKey_.clear();
+    previewMotionInit_ = false;
+    previewBlendElapsed_ = 1.0;
     previewLastDemoKey_ = -1;
+    previewLastPattern_ = -1;
+    previewPendingPattern_ = -1;
+    previewHoldHoverIndex_ = -1;
+    previewHoldUntilMs_ = 0;
 }
 
 void SettingsUI::EnsurePreviewBitmaps() {
     const float dpiScale = static_cast<float>(dpi_) / 96.0f;
-    char keyBuf[640]{};
+    char keyBuf[768]{};
     std::snprintf(
         keyBuf, sizeof(keyBuf),
-        "%d|%d|%s|%s|%s|%s|%d|%.2f|%.2f|%.2f|%d|%u|",
+        "%d|%d|%s|%s|%s|%s|%s|%d|%.2f|%.2f|%.2f|%.2f|%.2f|%d|%d|%u|",
         static_cast<int>(currentCfg_.preset), static_cast<int>(currentCfg_.basePreset),
         currentCfg_.customColorHex.c_str(),
         currentCfg_.customAccentHex.c_str(),
         currentCfg_.customGlowColor2Hex.c_str(),
         currentCfg_.customTrailHex.c_str(),
+        currentCfg_.customShadowHex.c_str(),
         static_cast<int>(currentCfg_.invertMode),
         currentCfg_.arrowOpacity,
         currentCfg_.glowStrength,
         currentCfg_.glowWidth,
+        currentCfg_.shadowOpacity,
+        currentCfg_.shadowBlur,
         currentCfg_.rainbowCursor ? 1 : 0,
+        darkMode_ ? 1 : 0,
         dpi_);
     const auto key = keyBuf + currentCfg_.customSkinPath;
     if (previewCacheKey_ == key && cursorPreviews_[0] && trailPreviews_[0]) {
@@ -1909,6 +2084,8 @@ bool SettingsUI::IsItemEnabled(const HitItem& item) const {
             return moving;
         case SLD_SHAKE_SCALE:
             return currentCfg_.shakeToLocate;
+        case SLD_SHADOW_BLUR:
+            return currentCfg_.shadowOpacity > 0.005f;
         }
         break;
     case HitKind::ActionButton:
@@ -1938,9 +2115,10 @@ void SettingsUI::RebuildLayout() {
         add(HitKind::ActionButton, utilities[i], 12, clientHDip_ - 9 - (5 - i) * utilityStep,
             148, utilityStep - 3, false);
 
-    // Clean RustFiles/Argus page header: Page Title on left, My Presets menu & Undo on right (no built-in presets bar!)
-    add(HitKind::ActionButton, ACT_PRESETS, 456, 12, 186, 32, false);
-    add(HitKind::ActionButton, ACT_UNDO_PROFILE, 650, 12, 72, 32, false);
+    // Clean RustFiles/Argus page header: Page Title + Save state on left; Save, My Presets & Undo on right
+    add(HitKind::ActionButton, ACT_SAVE_NOW, 418, 12, 68, 32, false);
+    add(HitKind::ActionButton, ACT_PRESETS, 492, 12, 156, 32, false);
+    add(HitKind::ActionButton, ACT_UNDO_PROFILE, 654, 12, 68, 32, false);
     const bool warning = configSaveFailed_ || configAutoSavePaused_;
     if (warning) add(HitKind::ActionButton, ACT_RETRY_SAVE, 618, 54, 104, 28, false);
     const int top = activeTab_ <= MotionPage ? MulDiv(LivePreviewStageRect().bottom, 96, dpi_) + 12
@@ -1963,29 +2141,42 @@ void SettingsUI::RebuildLayout() {
     const bool fixed = currentCfg_.invertMode == InvertMode::Off && !currentCfg_.rainbowCursor;
     switch (activeTab_) {
     case PointerPage: {
-        const int y = section(native ? 158 : skin ? 234 : 190, L"Pointer style", L"Click a value to edit");
-        for (int i = 0; i < 8; ++i) add(HitKind::CursorTile, i, 203 + i * 64, y + 36, 58, 69);
+        const int y = section(native ? 148 : skin ? 208 : 176, L"Pointer style", L"Click a value to edit");
+        for (int i = 0; i < 8; ++i) add(HitKind::CursorTile, i, 203 + i * 64, y + 34, 58, 66);
         if (skin) {
-            add(HitKind::ActionButton, ACT_PICK_SKIN, 568, y + 117, 140, 30);
-            slider(SLD_SKIN_OFF_X, y + 155);
-            slider(SLD_SKIN_OFF_Y, y + 189);
+            add(HitKind::ActionButton, ACT_PICK_SKIN, 568, y + 106, 140, 28);
+            slider(SLD_SKIN_OFF_X, y + 138);
+            slider(SLD_SKIN_OFF_Y, y + 170);
         } else if (!native) {
-            slider(SLD_ARROW_SIZE, y + 112);
-            slider(SLD_ARROW_OPACITY, y + 146);
+            slider(SLD_ARROW_SIZE, y + 106);
+            slider(SLD_ARROW_OPACITY, y + 138);
         }
-        const int c = section(native || skin ? 184 : 242, native || skin ? L"Glow" : L"Color tuning");
+        const bool showPointerSwatch = fixed && !native && !skin;
+        const int rowOff = (native || skin) ? 34 : 70;
+        const int card2H = rowOff + 184;
+        const int c = section(card2H, native || skin ? L"Glow & shadow" : L"Color & shadow");
         if (!native && !skin) {
-            for (int i = 0; i < 4; ++i) add(HitKind::ColorModeSeg, i, 204 + i * 127, c + 38, 123, 32);
+            for (int i = 0; i < 4; ++i) add(HitKind::ColorModeSeg, i, 204 + i * 127, c + 32, 123, 30);
         }
         if (!currentCfg_.customGlowColor2Hex.empty())
-            add(HitKind::ActionButton, ACT_RESET_GRADIENT, 554, c + 6, 154, 24);
-        const int row = c + (native || skin ? 39 : 84);
-        const int first = fixed && !native && !skin ? 0 : 1;
-        const int step = first ? 257 : 171;
-        for (int i = first; i <= 2; ++i)
-            add(HitKind::ColorSwatch, i, 204 + (i - first) * step, row, step - 9, 50);
-        slider(SLD_GLOW_WIDTH, row + 60);
-        add(HitKind::ToggleSwitch, TGL_BREATHING, 204, row + 104, 504, 36);
+            add(HitKind::ActionButton, ACT_RESET_GRADIENT, 554, c + 6, 154, 22);
+        const int row = c + rowOff;
+        if (showPointerSwatch) {
+            // 4 swatches in one balanced horizontal row (Pointer | Glow | Glow 2 | Shadow)
+            add(HitKind::ColorSwatch, 0, 204, row, 120, 44);
+            add(HitKind::ColorSwatch, 1, 332, row, 120, 44);
+            add(HitKind::ColorSwatch, 2, 460, row, 120, 44);
+            add(HitKind::ColorSwatch, 4, 588, row, 120, 44);
+        } else {
+            add(HitKind::ColorSwatch, 1, 204, row, 162, 44);
+            add(HitKind::ColorSwatch, 2, 375, row, 162, 44);
+            add(HitKind::ColorSwatch, 4, 546, row, 162, 44);
+        }
+        const int afterSw = row + 48;
+        slider(SLD_GLOW_WIDTH,     afterSw);
+        slider(SLD_SHADOW_OPACITY, afterSw + 33);
+        slider(SLD_SHADOW_BLUR,    afterSw + 66);
+        add(HitKind::ToggleSwitch, TGL_BREATHING, 204, afterSw + 100, 504, 32);
         break;
     }
     case TrailPage: {
@@ -2034,10 +2225,12 @@ void SettingsUI::RebuildLayout() {
         break;
     }
     case SystemPage: {
-        const int y = section(214, L"Behavior & system");
+        const int y = section(296, L"Behavior & system");
         pair(TGL_AUTOSTART, TGL_HIDE_TRAY, y + 40);
-        pair(TGL_FULLSCREEN, TGL_EXCLUDE_CAP, y + 84);
-        add(HitKind::ActionButton, ACT_EXCLUSIONS, 204, y + 143, 504, 50);
+        pair(TGL_FULLSCREEN, TGL_EXCLUDE_CAP, y + 82);
+        add(HitKind::ToggleSwitch, TGL_AUTO_SAVE, 204, y + 124, 504, 34);
+        for (int i = 0; i < 3; ++i) add(HitKind::UiThemeSeg, i, 204 + i * 171, y + 188, 162, 32);
+        add(HitKind::ActionButton, ACT_EXCLUSIONS, 204, y + 234, 504, 48);
         const int h = section(178, L"Shortcuts");
         add(HitKind::ToggleSwitch, TGL_HOTKEYS, 453, h + 8, 255, 34);
         for (int i = 0; i < 2; ++i) add(HitKind::HotkeyPill, i, 204, h + 52 + i * 46, 504, 38);
@@ -2101,11 +2294,18 @@ void SettingsUI::Paint(HDC hdc, const RECT* dirtyRect) {
                     Gdiplus::RectF measured{};
                     g.MeasureString(text, -1, &fMicro, Gdiplus::RectF(0, 0, w, h), &sfLeft, &measured);
                     const float pillW = std::clamp(measured.Width + Sf(14.0f), Sf(44.0f), w);
-                    Gdiplus::SolidBrush pBg(active ? Gdiplus::Color(220, 22, 22, 27) : Gdiplus::Color(190, 20, 20, 24));
-                    Gdiplus::Pen pBd(active ? pal.accentBorder : Gdiplus::Color(120, 86, 86, 98), 1.0f);
+                    const Gdiplus::Color pillBgC = darkMode_
+                        ? (active ? Gdiplus::Color(220, 22, 22, 27) : Gdiplus::Color(190, 20, 20, 24))
+                        : (active ? Gdiplus::Color(242, 255, 255, 255) : Gdiplus::Color(228, 250, 251, 254));
+                    const Gdiplus::Color pillBdC = active ? pal.accentBorder
+                        : (darkMode_ ? Gdiplus::Color(120, 86, 86, 98) : Gdiplus::Color(185, 196, 204, 218));
+                    const Gdiplus::Color pillTxtC = active ? pal.accent
+                        : (darkMode_ ? Gdiplus::Color(232, 224, 224, 232) : pal.textPrimary);
+                    Gdiplus::SolidBrush pBg(pillBgC);
+                    Gdiplus::Pen pBd(pillBdC, 1.0f);
                     FillRoundRect(g, pBg, x, y, pillW, h, h * 0.5f);
                     DrawRoundRect(g, pBd, x + 0.5f, y + 0.5f, pillW - 1.0f, h - 1.0f, h * 0.5f);
-                    Gdiplus::SolidBrush tBr(active ? pal.accent : Gdiplus::Color(232, 224, 224, 232));
+                    Gdiplus::SolidBrush tBr(pillTxtC);
                     g.DrawString(text, -1, &fMicro, Gdiplus::RectF(x + Sf(7.0f), y, pillW - Sf(10.0f), h), &sfLeft, &tBr);
                 };
                 RECT localRect{ 0, 0, pw, ph };
@@ -2223,10 +2423,10 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
         Gdiplus::Pen divPen(pal.railDivider, 1.0f);
         g.DrawLine(&divPen, static_cast<float>(S(kRailWDip)), 0.0f, static_cast<float>(S(kRailWDip)), static_cast<float>(H));
 
-        // 2. Left Rail Branding (neutral RustFiles/Argus charcoal emblem + version pill)
+        // 2. Left Rail Branding (harmonious emblem matching Dark/Light theme + version pill)
         {
             float bx = Sf(16.0f), by = Sf(20.0f), bsz = Sf(32.0f);
-            Gdiplus::SolidBrush embBg(Gdiplus::Color(255, 20, 20, 24));
+            Gdiplus::SolidBrush embBg(darkMode_ ? Gdiplus::Color(255, 20, 20, 24) : pal.previewBg);
             FillRoundRect(g, embBg, bx, by, bsz, bsz, Sf(8.0f));
             Gdiplus::Pen embRim(pal.accentBorder, Sf(1.0f));
             DrawRoundRect(g, embRim, bx + 0.5f, by + 0.5f, bsz - 1.0f, bsz - 1.0f, Sf(8.0f));
@@ -2282,17 +2482,24 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
             Gdiplus::RectF measured{};
             g.MeasureString(text, -1, &fMicro, Gdiplus::RectF(0, 0, w, h), &sfLeft, &measured);
             const float pillW = std::clamp(measured.Width + Sf(14.0f), Sf(44.0f), w);
-            Gdiplus::SolidBrush pBg(active ? Gdiplus::Color(220, 22, 22, 27) : Gdiplus::Color(190, 20, 20, 24));
-            Gdiplus::Pen pBd(active ? pal.accentBorder : Gdiplus::Color(120, 86, 86, 98), 1.0f);
+            const Gdiplus::Color pillBgC = darkMode_
+                ? (active ? Gdiplus::Color(220, 22, 22, 27) : Gdiplus::Color(190, 20, 20, 24))
+                : (active ? Gdiplus::Color(242, 255, 255, 255) : Gdiplus::Color(228, 250, 251, 254));
+            const Gdiplus::Color pillBdC = active ? pal.accentBorder
+                : (darkMode_ ? Gdiplus::Color(120, 86, 86, 98) : Gdiplus::Color(185, 196, 204, 218));
+            const Gdiplus::Color pillTxtC = active ? pal.accent
+                : (darkMode_ ? Gdiplus::Color(232, 224, 224, 232) : pal.textPrimary);
+            Gdiplus::SolidBrush pBg(pillBgC);
+            Gdiplus::Pen pBd(pillBdC, 1.0f);
             FillRoundRect(g, pBg, x, y, pillW, h, h * 0.5f);
             DrawRoundRect(g, pBd, x + 0.5f, y + 0.5f, pillW - 1.0f, h - 1.0f, h * 0.5f);
-            Gdiplus::SolidBrush tBr(active ? pal.accent : Gdiplus::Color(232, 224, 224, 232));
+            Gdiplus::SolidBrush tBr(pillTxtC);
             drawText(text, -1, &fMicro, Gdiplus::RectF(x + Sf(7.0f), y, pillW - Sf(10.0f), h), &sfLeft, &tBr);
         };
 
         // Clean RustFiles/Argus Page Header: bold Page Title + subtle live save indicator on left
         drawText(fc::i18n::Tr(kPageNames[activeTab_]), -1, &fPageTitle,
-                 Gdiplus::RectF(Sf(192.0f), Sf(12.0f), Sf(164.0f), Sf(32.0f)), &sfLeft, &brPrimary);
+                 Gdiplus::RectF(Sf(192.0f), Sf(12.0f), Sf(114.0f), Sf(32.0f)), &sfLeft, &brPrimary);
 
         const bool showSaveBanner = (configSaveFailed_ || configAutoSavePaused_);
         if (showSaveBanner) {
@@ -2311,12 +2518,17 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
 
         if (!showSaveBanner) {
             const bool editing = activeSliderId_ >= 0 || inlineEditHwnd_;
-            Gdiplus::SolidBrush dotBr(editing ? pal.accent : pal.success);
+            const Gdiplus::Color warnC = darkMode_ ? Gdiplus::Color(255, 251, 191, 74) : Gdiplus::Color(255, 180, 96, 8);
+            const Gdiplus::Color dotC = hasUnsavedChanges_ ? warnC : (editing ? pal.accent : pal.success);
+            Gdiplus::SolidBrush dotBr(dotC);
             const float dotR = Sf(3.0f);
-            g.FillEllipse(&dotBr, Sf(360.0f) - dotR, Sf(28.0f) - dotR, dotR * 2.0f, dotR * 2.0f);
-            Gdiplus::SolidBrush state(editing ? pal.textSecondary : pal.textMuted);
-            drawText(fc::i18n::Tr(editing ? L"Previewing" : L"Auto-save"), -1, &fSmall,
-                     Gdiplus::RectF(Sf(368.0f), Sf(12.0f), Sf(82.0f), Sf(32.0f)), &sfLeft, &state);
+            g.FillEllipse(&dotBr, Sf(314.0f) - dotR, Sf(28.0f) - dotR, dotR * 2.0f, dotR * 2.0f);
+            Gdiplus::SolidBrush state(hasUnsavedChanges_ ? warnC : (editing ? pal.textSecondary : pal.textMuted));
+            const wchar_t* statusLbl = hasUnsavedChanges_ ? L"Unsaved"
+                : editing ? L"Previewing"
+                : (currentCfg_.autoSaveConfig ? L"Auto-save" : L"Saved");
+            drawText(fc::i18n::Tr(statusLbl), -1, &fSmall,
+                     Gdiplus::RectF(Sf(322.0f), Sf(12.0f), Sf(90.0f), Sf(32.0f)), &sfLeft, &state);
         }
         if (activeTab_ <= MotionPage) DrawLivePreviewStage(g, LivePreviewStageRect(), audit, drawPreviewBadge);
         const Gdiplus::Rect viewport(S(kRailWDip), scrollTopPx_, std::max(0, W - S(kRailWDip)), std::max(0, H - scrollTopPx_));
@@ -2326,16 +2538,19 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
                           s.hint ? fc::i18n::Tr(s.hint) : nullptr);
         }
         if (activeTab_ == PointerPage) {
-            const float y = Sf(static_cast<float>(sections_[0].top + 117)) + syOff;
+            const float y = Sf(static_cast<float>(sections_[0].top + 106)) + syOff;
             if (currentCfg_.cursorStyle == CursorStyle::CustomSkin) {
                 std::wstring name = std::filesystem::path(Utf8ToWide(currentCfg_.customSkinPath)).filename().wstring();
                 if (name.empty()) name = fc::i18n::Tr(L"No skin file selected");
-                drawText(name.c_str(), -1, &fBody, Gdiplus::RectF(Sf(204), y, Sf(350), Sf(30)), &sfLeft, &brSecondary);
+                drawText(name.c_str(), -1, &fBody, Gdiplus::RectF(Sf(204), y, Sf(350), Sf(28)), &sfLeft, &brSecondary);
             } else if (currentCfg_.cursorStyle == CursorStyle::Native) {
                 drawText(fc::i18n::Tr(L"Native pointer appearance is controlled by Windows"), -1, &fBody,
-                         Gdiplus::RectF(Sf(204), y, Sf(504), Sf(30)), &sfLeft, &brSecondary);
+                         Gdiplus::RectF(Sf(204), y, Sf(504), Sf(28)), &sfLeft, &brSecondary);
             }
         } else if (activeTab_ == SystemPage) {
+            drawText(fc::i18n::Tr(L"Interface theme"), -1, &fSmall,
+                Gdiplus::RectF(Sf(204), Sf(static_cast<float>(sections_[0].top + 165)) + syOff,
+                               Sf(504), Sf(18)), &sfLeft, &brSecondary);
             const bool risk = currentCfg_.hideTrayIcon &&
                 (!currentCfg_.enableHotkeys || hotkeyConflict_[1]);
             const bool conflict = currentCfg_.enableHotkeys && (hotkeyConflict_[0] || hotkeyConflict_[1]);
@@ -2419,6 +2634,7 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
             case TGL_ENABLE_MORPH: return currentCfg_.enableMorph;
             case TGL_BREATHING:      return currentCfg_.breathingEffect;
             case TGL_CAPSLOCK_OSD:   return currentCfg_.capsLockIndicator;
+            case TGL_AUTO_SAVE:      return currentCfg_.autoSaveConfig;
             default: return false;
             }
         };
@@ -2442,6 +2658,7 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
             case TGL_ENABLE_MORPH: return fc::i18n::Tr(L"Enable move morph");
             case TGL_BREATHING:      return fc::i18n::Tr(L"Breathing glow");
             case TGL_CAPSLOCK_OSD:   return fc::i18n::Tr(L"CapsLock indicator");
+            case TGL_AUTO_SAVE:      return fc::i18n::Tr(L"Auto-save settings");
             default: return L"";
             }
         };
@@ -2508,7 +2725,7 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
                     Gdiplus::SolidBrush glow(pal.accentSoft);
                     FillRoundRect(g, glow, x, y, w, h, Sf(9.0f));
                 } else if (isHover) {
-                    Gdiplus::SolidBrush hov(Gdiplus::Color(20, 255, 255, 255));
+                    Gdiplus::SolidBrush hov(darkMode_ ? Gdiplus::Color(20, 255, 255, 255) : Gdiplus::Color(18, 15, 23, 42));
                     FillRoundRect(g, hov, x, y, w, h, Sf(9.0f));
                 }
 
@@ -2533,15 +2750,16 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
                 } else if (isCursor && item.id == static_cast<int>(CursorStyle::Native)) {
                     DrawNativeCursorGlyph(g, x + w * 0.5f, y + imgH * 0.52f, std::min(w, imgH) * 0.80f);
                 } else if (isCursor && item.id == static_cast<int>(CursorStyle::CustomSkin)) {
-                    DrawImportSkinGlyph(g, x + w * 0.5f, y + imgH * 0.52f, std::min(w, imgH) * 0.84f, pal.accent, Gdiplus::Color(225, 226, 232, 240));
+                    DrawImportSkinGlyph(g, x + w * 0.5f, y + imgH * 0.52f, std::min(w, imgH) * 0.84f, pal.accent,
+                                        darkMode_ ? Gdiplus::Color(225, 226, 232, 240) : pal.textSecondary);
                 }
 
-                // Short readable label under the graphic tile (light accent when selected on dark preview stage)
+                // Short readable label under the graphic tile (adapts cleanly to both Dark & Light surfaces)
                 const wchar_t* tileLbl = isCursor ? CursorShortLabel(item.id) : TrailShortLabel(item.id);
-                const COLORREF darkAccent = QueryWindowsSystemAccent(true);
-                Gdiplus::SolidBrush lblBr(sel
-                    ? Gdiplus::Color(255, GetRValue(darkAccent), GetGValue(darkAccent), GetBValue(darkAccent))
-                    : Gdiplus::Color(235, 226, 226, 234));
+                const Gdiplus::Color lblColor = darkMode_
+                    ? (sel ? pal.accent : Gdiplus::Color(235, 226, 226, 234))
+                    : (sel ? pal.accent : pal.textPrimary);
+                Gdiplus::SolidBrush lblBr(lblColor);
                 drawText(tileLbl, -1, &fMicro,
                     Gdiplus::RectF(x + Sf(2.0f), y + imgH, w - Sf(4.0f), labelH), &sfCenter, &lblBr);
 
@@ -2597,21 +2815,37 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
                 break;
             }
 
+            case HitKind::UiThemeSeg: {
+                const bool sel = (static_cast<int>(currentCfg_.uiTheme) == item.id);
+                Gdiplus::SolidBrush bg(sel ? pal.accentSoft : (isHover ? pal.tileHover : pal.tileBg));
+                Gdiplus::Pen bd((sel || isFocused) ? pal.accentBorder : (isHover ? pal.tileBorder : pal.cardBorder),
+                                sel ? Sf(1.3f) : 1.0f);
+                FillRoundRect(g, bg, x, y, w, h, Sf(6.0f));
+                DrawRoundRect(g, bd, x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, Sf(6.0f));
+                drawText(UiThemeModeDisplayName(static_cast<UiThemeMode>(item.id)), -1, sel ? &fMicro : &fSmall,
+                    Gdiplus::RectF(x + Sf(4.0f), y, w - Sf(8.0f), h), &sfCenter, sel ? &brAccent : &brSecondary);
+                break;
+            }
+
             case HitKind::ColorSwatch: {
                 const bool isGradSwatch = (item.id == 2);
+                const bool isShadowSwatch = (item.id == 4);
                 const bool gradOn = isGradSwatch && !currentCfg_.customGlowColor2Hex.empty();
+                const bool customShadowOn = isShadowSwatch && !currentCfg_.customShadowHex.empty();
                 Gdiplus::SolidBrush bg(isHover ? pal.tileHover : pal.tileBg);
-                Gdiplus::Pen bd((gradOn || isHover) ? pal.accentBorder : pal.tileBorder, 1.0f);
+                Gdiplus::Pen bd((gradOn || customShadowOn || isHover) ? pal.accentBorder : pal.tileBorder, 1.0f);
                 FillRoundRect(g, bg, x, y, w, h, Sf(8.0f));
                 DrawRoundRect(g, bd, x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, Sf(8.0f));
 
                 const wchar_t* tag = (item.id == 0) ? fc::i18n::Tr(L"Pointer")
                                    : (item.id == 1) ? fc::i18n::Tr(L"Glow")
                                    : (item.id == 2) ? fc::i18n::Tr(L"Glow 2")
+                                   : (item.id == 4) ? fc::i18n::Tr(L"Shadow")
                                                     : fc::i18n::Tr(L"Trail");
                 std::string hexStr = (item.id == 0) ? currentCfg_.customColorHex
                                    : (item.id == 1) ? currentCfg_.customAccentHex
                                    : (item.id == 2) ? currentCfg_.customGlowColor2Hex
+                                   : (item.id == 4) ? currentCfg_.customShadowHex
                                                     : currentCfg_.customTrailHex;
                 COLORREF cr = RGB(220, 228, 240);
                 auto rgbaToCr = [](const ColorRGBA& c) -> COLORREF {
@@ -2623,10 +2857,14 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
                 // The editor shows the stored color, including when contrast correction
                 // adjusts its rendered rim. The swatch and color dialog must agree.
                 const auto fallback = item.id == 0 ? liveTheme.arrowFill :
-                                      item.id == 3 ? liveTheme.trailCore : liveTheme.arrowRim;
+                                      item.id == 3 ? liveTheme.trailCore :
+                                      item.id == 4 ? liveTheme.arrowShadow : liveTheme.arrowRim;
                 cr = ConfigManager::ParseHexToColorRef(hexStr, rgbaToCr(fallback));
                 hexStr = ConfigManager::ColorRefToHex(cr);
-                const float d = Sf(22), sx = x + Sf(12), sy = y + (h - d) * .5f;
+                const bool compactSw = (w < Sf(140.0f));
+                const float d = compactSw ? Sf(18.0f) : Sf(22.0f);
+                const float sx = x + (compactSw ? Sf(9.0f) : Sf(12.0f));
+                const float sy = y + (h - d) * 0.5f;
                 if (isGradSwatch && !gradOn) {
                     Gdiplus::Pen dashBd(pal.textMuted, Sf(1.2f));
                     dashBd.SetDashStyle(Gdiplus::DashStyleDash);
@@ -2648,14 +2886,19 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
                     g.DrawEllipse(&swBd, sx, sy, d, d);
                 }
 
-                const float textX = x + Sf(44);
-                const float mid = y + h / 2;
-                drawText(tag, -1, &fBody,
-                    Gdiplus::RectF(textX, mid - Sf(19), w - Sf(52), Sf(18)), &sfLeft, &brPrimary);
+                const float textOff = compactSw ? Sf(34.0f) : Sf(44.0f);
+                const float textX = x + textOff;
+                const float textW = w - textOff - Sf(6.0f);
+                const float mid = y + h * 0.5f;
+                drawText(tag, -1, compactSw ? &fSmall : &fBody,
+                    Gdiplus::RectF(textX, mid - Sf(17.5f), textW, Sf(17.0f)), &sfLeft, &brPrimary);
                 const bool off = isGradSwatch && !gradOn;
-                const std::wstring value = off ? fc::i18n::Tr(L"Off") : Utf8ToWide(hexStr);
-                drawText(value.c_str(), -1, off ? &fSmall : &fMono,
-                    Gdiplus::RectF(textX, mid, w - Sf(52), Sf(18)), &sfLeft, off ? &brMuted : &brSecondary);
+                const bool autoShadow = isShadowSwatch && !customShadowOn;
+                const std::wstring value = off ? fc::i18n::Tr(L"Off")
+                    : autoShadow ? fc::i18n::Tr(L"Auto")
+                    : Utf8ToWide(hexStr);
+                drawText(value.c_str(), -1, (off || autoShadow) ? &fSmall : &fMono,
+                    Gdiplus::RectF(textX, mid + Sf(0.5f), textW, Sf(17.0f)), &sfLeft, (off || autoShadow) ? &brMuted : &brSecondary);
                 break;
             }
 
@@ -2879,6 +3122,24 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
                     arrow.SetEndCap(Gdiplus::LineCapRound);
                     Gdiplus::PointF pts[] = {{cx - Sf(3.5f), cy - Sf(1.8f)}, {cx, cy + Sf(1.8f)}, {cx + Sf(3.5f), cy - Sf(1.8f)}};
                     g.DrawLines(&arrow, pts, 3);
+                    break;
+                }
+                if (item.id == ACT_SAVE_NOW) {
+                    const bool dirty = hasUnsavedChanges_;
+                    if (dirty) {
+                        Gdiplus::SolidBrush bg(pal.accent);
+                        FillRoundRect(g, bg, x, y, w, h, Sf(7.0f));
+                        Gdiplus::SolidBrush txtBr(darkMode_ ? Gdiplus::Color(255, 16, 18, 22) : Gdiplus::Color(255, 255, 255, 255));
+                        drawText(fc::i18n::Tr(L"Save"), -1, &fBodyBold, Gdiplus::RectF(x + Sf(4), y, w - Sf(8), h),
+                            &sfCenter, &txtBr);
+                    } else {
+                        Gdiplus::SolidBrush bg(isHover ? pal.tileHover : pal.cardBg);
+                        Gdiplus::Pen bd(isHover ? pal.tileBorder : pal.cardBorder, 1.0f);
+                        FillRoundRect(g, bg, x, y, w, h, Sf(7.0f));
+                        DrawRoundRect(g, bd, x + .5f, y + .5f, w - 1, h - 1, Sf(7.0f));
+                        drawText(fc::i18n::Tr(L"Save"), -1, &fBody, Gdiplus::RectF(x + Sf(4), y, w - Sf(8), h),
+                            &sfCenter, isHover ? &brPrimary : &brSecondary);
+                    }
                     break;
                 }
                 if (item.id == ACT_UNDO_PROFILE || item.id == ACT_RETRY_SAVE ||
@@ -3111,24 +3372,109 @@ void SettingsUI::NotifyConfigChanged(bool saveToDisk, bool syncPreset) {
         EnsurePreviewBitmaps();
         RebuildLayout();
     }
-    if (callbacks_.onConfigChanged) callbacks_.onConfigChanged(currentCfg_, saveToDisk);
+    const bool writeNow = saveToDisk && currentCfg_.autoSaveConfig;
+    bool savedOk = false;
+    if (callbacks_.onConfigChanged) {
+        savedOk = callbacks_.onConfigChanged(currentCfg_, writeNow);
+    }
+    if (writeNow) {
+        if (savedOk) {
+            diskSavedCfg_ = currentCfg_;
+            hasUnsavedChanges_ = false;
+        } else {
+            hasUnsavedChanges_ = (currentCfg_ != diskSavedCfg_);
+        }
+    } else if (saveToDisk) {
+        hasUnsavedChanges_ = (currentCfg_ != diskSavedCfg_);
+    }
     RequestRepaint();
+}
+
+void SettingsUI::SaveNow() {
+    FinishSliderDrag(false);
+    CommitSliderInlineEdit(true);
+    ConfigManager::ClampConfig(currentCfg_);
+    if (configAutoSavePaused_) {
+        if (callbacks_.onRetrySave) {
+            int ans = ShowFluentMessageBox(
+                hwnd_,
+                fc::i18n::Tr(L"config.json currently has a syntax error. Overwrite it with the active valid settings?"),
+                fc::i18n::Tr(L"Overwrite config.json"),
+                MB_YESNO | MB_ICONWARNING);
+            if (ans == IDYES && callbacks_.onRetrySave(true)) {
+                diskSavedCfg_ = currentCfg_;
+                hasUnsavedChanges_ = false;
+            }
+        }
+        RequestRepaint();
+        return;
+    }
+    if (callbacks_.onConfigChanged && callbacks_.onConfigChanged(currentCfg_, true)) {
+        diskSavedCfg_ = currentCfg_;
+        hasUnsavedChanges_ = false;
+    }
+    RequestRepaint();
+}
+
+bool SettingsUI::ConfirmDiscardOrSaveBeforeClose() {
+    if (!hasUnsavedChanges_ || !hwnd_ || !IsWindowVisible(hwnd_)) {
+        return true;
+    }
+    SyncDialogLabels();
+    const int ans = ShowFluentMessageBox(
+        hwnd_,
+        fc::i18n::Tr(L"You have unsaved changes. Save before closing?"),
+        fc::i18n::Tr(L"Unsaved changes"),
+        MB_YESNOCANCEL | MB_ICONQUESTION);
+    if (ans == IDCANCEL) {
+        return false;
+    }
+    if (ans == IDYES) {
+        SaveNow();
+        return true;
+    }
+    // Discard unsaved edits: revert live app state back to last saved disk config
+    currentCfg_ = diskSavedCfg_;
+    committedCfg_ = diskSavedCfg_;
+    hasUnsavedChanges_ = false;
+    SetFluentThemeMode(static_cast<int>(currentCfg_.uiTheme));
+    if (callbacks_.onConfigChanged) {
+        callbacks_.onConfigChanged(diskSavedCfg_, false);
+    }
+    return true;
 }
 
 void SettingsUI::UndoChange() {
     if (history_.empty() || activeSliderId_ >= 0) return;
+    const UiThemeMode prevTheme = currentCfg_.uiTheme;
     currentCfg_ = std::move(history_.back());
     history_.pop_back();
     const bool languageChanged = currentCfg_.language != committedCfg_.language;
     committedCfg_ = currentCfg_;
     if (languageChanged) {
         fc::i18n::Select(currentCfg_.language);
+        SyncDialogLabels();
         const std::wstring title = std::wstring(L"FluidCursor v") + kAppVersionW + fc::i18n::Tr(L" Settings");
         SetWindowTextW(hwnd_, title.c_str());
     }
+    if (prevTheme != currentCfg_.uiTheme) {
+        RefreshSystemTheme();
+        ApplyWindowTheme();
+        previewCacheKey_.clear();
+    }
     EnsurePreviewBitmaps();
     RebuildLayout();
-    if (callbacks_.onConfigChanged) callbacks_.onConfigChanged(currentCfg_, true);
+    const bool writeNow = currentCfg_.autoSaveConfig;
+    bool savedOk = false;
+    if (callbacks_.onConfigChanged) {
+        savedOk = callbacks_.onConfigChanged(currentCfg_, writeNow);
+    }
+    if (writeNow && savedOk) {
+        diskSavedCfg_ = currentCfg_;
+        hasUnsavedChanges_ = false;
+    } else {
+        hasUnsavedChanges_ = (currentCfg_ != diskSavedCfg_);
+    }
     RequestRepaint();
 }
 
@@ -3156,6 +3502,15 @@ void SettingsUI::PickColor(int swatchIdx) {
         initial = currentCfg_.customGlowColor2Hex.empty()
             ? RGB(244, 114, 182)
             : ConfigManager::ParseHexToColorRef(currentCfg_.customGlowColor2Hex, RGB(244, 114, 182));
+    } else if (swatchIdx == 4) {
+        ThemeColors t = currentCfg_.ResolveTheme();
+        COLORREF fallback = RGB(
+            static_cast<BYTE>(std::lround(t.arrowShadow.r * 255.0f)),
+            static_cast<BYTE>(std::lround(t.arrowShadow.g * 255.0f)),
+            static_cast<BYTE>(std::lround(t.arrowShadow.b * 255.0f)));
+        initial = currentCfg_.customShadowHex.empty()
+            ? fallback
+            : ConfigManager::ParseHexToColorRef(currentCfg_.customShadowHex, fallback);
     } else {
         ThemeColors t = currentCfg_.ResolveTheme();
         COLORREF fallback = RGB(
@@ -3182,6 +3537,8 @@ void SettingsUI::PickColor(int swatchIdx) {
         currentCfg_.customAccentHex = hex;
     } else if (swatchIdx == 2) {
         currentCfg_.customGlowColor2Hex = hex;
+    } else if (swatchIdx == 4) {
+        currentCfg_.customShadowHex = hex;
     } else {
         currentCfg_.customTrailHex = hex;
     }
@@ -3415,7 +3772,7 @@ bool SettingsUI::HandleHotkeyCaptureKey(WPARAM vk) {
         otherMods == testMods && otherVk == testVk) {
         capturingHotkeyId_ = -1;
         RequestRepaint();
-        MessageBoxW(
+        ShowFluentMessageBox(
             hwnd_,
             fc::i18n::Tr(L"This hotkey conflicts with the other FluidCursor shortcut. Please choose a different key combination."),
             fc::i18n::Tr(L"Hotkey conflict"),
@@ -3432,7 +3789,7 @@ bool SettingsUI::HandleHotkeyCaptureKey(WPARAM vk) {
             std::wstring msg = std::wstring(fc::i18n::Tr(L"Hotkey is already in use by another application: ")) +
                                Utf8ToWide(spec) +
                                fc::i18n::Tr(L"\n\nPlease choose a different key combination.");
-            MessageBoxW(hwnd_, msg.c_str(), fc::i18n::Tr(L"Hotkey conflict"), MB_OK | MB_ICONWARNING);
+            ShowFluentMessageBox(hwnd_, msg.c_str(), fc::i18n::Tr(L"Hotkey conflict"), MB_OK | MB_ICONWARNING);
             return false;
         }
     }
@@ -3499,7 +3856,7 @@ void SettingsUI::ShowPresetMenu(const RECT& anchor) {
     } else if (cmd >= 201 && cmd <= 200 + saved.size()) {
         const size_t idx = cmd - 201;
         if (idx < currentCfg_.userPresets.size()) {
-            if (MessageBoxW(hwnd_,
+            if (ShowFluentMessageBox(hwnd_,
                             PresetConfirmPrompt(L"Delete this saved preset?",
                                                 UserPresetDisplayName(currentCfg_, idx)).c_str(),
                             fc::i18n::Tr(L"Delete preset"),
@@ -3529,7 +3886,7 @@ void SettingsUI::ShowPresetMenu(const RECT& anchor) {
             const int sameNameIdx = FindUserPresetByName(currentCfg_, storedName);
             const bool overwrite =
                 sameNameIdx >= 0 &&
-                MessageBoxW(
+                ShowFluentMessageBox(
                     hwnd_,
                     PresetConfirmPrompt(L"A saved preset with this name already exists. Overwrite it with the current settings?",
                                         Utf8ToWide(currentCfg_.userPresets[static_cast<size_t>(sameNameIdx)].name)).c_str(),
@@ -3607,8 +3964,10 @@ void SettingsUI::HandleClick(HitItem item) {
             contentScrollY_ = 0;
             hoverIndex_ = -1;
             previewHoverIndex_ = -1;
+            previewHoldHoverIndex_ = -1;
+            previewHoldUntilMs_ = 0;
             capturingHotkeyId_ = -1;
-            previewLastDemoKey_ = -1;
+            previewPendingPattern_ = -1;
             RebuildLayout();
             SyncPreviewTimer();
             RequestRepaint();
@@ -3664,6 +4023,15 @@ void SettingsUI::HandleClick(HitItem item) {
         NotifyConfigChanged(true, false);
         break;
 
+    case HitKind::UiThemeSeg:
+        currentCfg_.uiTheme = static_cast<UiThemeMode>(std::clamp(item.id, 0, 2));
+        RefreshSystemTheme();
+        ApplyWindowTheme();
+        previewCacheKey_.clear();
+        NotifyConfigChanged(true, false);
+        RedrawWindow(hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW | RDW_FRAME);
+        break;
+
     case HitKind::TrailTile:
         currentCfg_.trailStyle = static_cast<TrailStyle>(item.id);
         NotifyConfigChanged(true, true);
@@ -3717,7 +4085,7 @@ void SettingsUI::HandleClick(HitItem item) {
         case TGL_HOTKEYS:      currentCfg_.enableHotkeys = !currentCfg_.enableHotkeys; break;
         case TGL_HIDE_TRAY:
             if (!currentCfg_.hideTrayIcon && (!currentCfg_.enableHotkeys || hotkeyConflict_[1])) {
-                MessageBoxW(
+                ShowFluentMessageBox(
                     hwnd_,
                     fc::i18n::Tr(L"Tray icon will be hidden while hotkeys are disabled or conflicted. You can run FluidCursor.exe again anytime to reopen Settings."),
                     fc::i18n::Tr(L"Hide tray icon"),
@@ -3726,6 +4094,18 @@ void SettingsUI::HandleClick(HitItem item) {
             currentCfg_.hideTrayIcon = !currentCfg_.hideTrayIcon;
             break;
         case TGL_CAPSLOCK_OSD: currentCfg_.capsLockIndicator = !currentCfg_.capsLockIndicator; break;
+        case TGL_AUTO_SAVE: {
+            currentCfg_.autoSaveConfig = !currentCfg_.autoSaveConfig;
+            // Persist the auto-save preference immediately (turning ON also flushes pending edits).
+            committedCfg_ = currentCfg_;
+            if (callbacks_.onConfigChanged && callbacks_.onConfigChanged(currentCfg_, true)) {
+                diskSavedCfg_ = currentCfg_;
+                hasUnsavedChanges_ = false;
+            }
+            RebuildLayout();
+            RequestRepaint();
+            return;
+        }
         case TGL_ENABLE_TRAIL: currentCfg_.enableTrail = !currentCfg_.enableTrail; affectsPreset = true; break;
         case TGL_ENABLE_MORPH: currentCfg_.enableMorph = !currentCfg_.enableMorph; affectsPreset = true; break;
         case TGL_BREATHING:    currentCfg_.breathingEffect = !currentCfg_.breathingEffect; affectsPreset = true; break;
@@ -3749,6 +4129,8 @@ void SettingsUI::HandleClick(HitItem item) {
     case HitKind::ActionButton:
         if (item.id == ACT_LANGUAGE) {
             OpenLanguagePopup();
+        } else if (item.id == ACT_SAVE_NOW) {
+            SaveNow();
         } else if (item.id == ACT_PRESETS) {
             ShowPresetMenu(item.rect);
         } else if (item.id == ACT_EXCLUSIONS) {
@@ -3758,9 +4140,12 @@ void SettingsUI::HandleClick(HitItem item) {
         } else if (item.id == ACT_RESET_GRADIENT) {
             currentCfg_.customGlowColor2Hex.clear();
             NotifyConfigChanged(true, true);
+        } else if (item.id == ACT_RESET_SHADOW) {
+            currentCfg_.customShadowHex.clear();
+            NotifyConfigChanged(true, true);
         } else if (item.id == ACT_SAVE_PROFILE) {
             if (currentCfg_.savedProfile.valid) {
-                int ans = MessageBoxW(
+                int ans = ShowFluentMessageBox(
                     hwnd_,
                     fc::i18n::Tr(L"Overwrite your existing saved profile with the current settings?"),
                     fc::i18n::Tr(L"Save profile"),
@@ -3772,7 +4157,7 @@ void SettingsUI::HandleClick(HitItem item) {
         } else if (item.id == ACT_LOAD_PROFILE) {
             if (currentCfg_.ApplySavedProfile()) NotifyConfigChanged(true, false);
         } else if (item.id == ACT_CLEAR_PROFILE) {
-            if (currentCfg_.savedProfile.valid && MessageBoxW(hwnd_, fc::i18n::Tr(L"Delete saved profile?"),
+            if (currentCfg_.savedProfile.valid && ShowFluentMessageBox(hwnd_, fc::i18n::Tr(L"Delete saved profile?"),
                 L"FluidCursor", MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES) {
                 currentCfg_.ClearSavedProfile();
                 NotifyConfigChanged(true, false);
@@ -3782,14 +4167,17 @@ void SettingsUI::HandleClick(HitItem item) {
         } else if (item.id == ACT_RETRY_SAVE) {
             if (callbacks_.onRetrySave) {
                 if (configAutoSavePaused_) {
-                    int ans = MessageBoxW(
+                    int ans = ShowFluentMessageBox(
                         hwnd_,
                         fc::i18n::Tr(L"config.json currently has a syntax error. Overwrite it with the active valid settings?"),
                         fc::i18n::Tr(L"Overwrite config.json"),
                         MB_YESNO | MB_ICONWARNING);
                     if (ans != IDYES) return;
                 }
-                callbacks_.onRetrySave(configAutoSavePaused_);
+                if (callbacks_.onRetrySave(configAutoSavePaused_)) {
+                    diskSavedCfg_ = currentCfg_;
+                    hasUnsavedChanges_ = false;
+                }
             }
         } else if (item.id == ACT_PICK_SKIN) {
             if (PickCustomSkinFile()) {
@@ -3797,7 +4185,7 @@ void SettingsUI::HandleClick(HitItem item) {
                 NotifyConfigChanged(true, true);
             }
         } else if (item.id == ACT_RESET_DEFAULTS) {
-            if (MessageBoxW(hwnd_, fc::i18n::Tr(L"Reset settings? Language and saved profile will be kept."),
+            if (ShowFluentMessageBox(hwnd_, fc::i18n::Tr(L"Reset settings? Language and saved profile will be kept."),
                             fc::i18n::Tr(L"Restore defaults"), MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES) {
                 currentCfg_.RestoreDefaults();
                 NotifyConfigChanged(true, false);
@@ -3836,12 +4224,14 @@ void SettingsUI::UpdateHover(int x, int y) {
             break;
         }
     }
+    if (rawHover >= 0) {
+        previewHoldHoverIndex_ = rawHover;
+        previewHoldUntilMs_ = GetTickCount64() + 110;
+    }
     if (found != hoverIndex_ || rawHover != previewHoverIndex_) {
         hoverIndex_ = found;
         previewHoverIndex_ = rawHover;
-        if (activeTab_ <= MotionPage) {
-            StepLivePreview(1.0 / 60.0);
-        }
+        // Let the 60 FPS preview timer advance motion smoothly (no synchronous teleport step on mousemove!).
         RequestRepaint();
     }
 }
@@ -3905,10 +4295,11 @@ bool SettingsUI::HandleFocusedKey(WPARAM vk) {
     }
 
     if (vk == VK_LEFT || vk == VK_RIGHT) {
-        // Cycle within sibling group (ColorModeSeg, CursorTile, TrailTile, EngineCard, CapsPosSeg, MorphTile)
+        // Cycle within sibling group (ColorModeSeg, CursorTile, TrailTile, EngineCard, CapsPosSeg, UiThemeSeg, MorphTile)
         if (focused->kind == HitKind::ColorModeSeg || focused->kind == HitKind::CursorTile ||
             focused->kind == HitKind::TrailTile || focused->kind == HitKind::EngineCard ||
-            focused->kind == HitKind::CapsPosSeg || focused->kind == HitKind::MorphTile) {
+            focused->kind == HitKind::CapsPosSeg || focused->kind == HitKind::UiThemeSeg ||
+            focused->kind == HitKind::MorphTile) {
             std::vector<const HitItem*> group;
             int pos = -1;
             for (const auto& it : hitItems_) {
@@ -4177,6 +4568,7 @@ void SettingsUI::SelectLanguageOption(size_t optionIndex) {
     if (optionIndex >= options.size()) return;
     currentCfg_.language = options[optionIndex].id;
     fc::i18n::Select(currentCfg_.language);
+    SyncDialogLabels();
     NotifyConfigChanged(true, false);
     const std::wstring title = std::wstring(L"FluidCursor v") + kAppVersionW + fc::i18n::Tr(L" Settings");
     SetWindowTextW(hwnd_, title.c_str());
@@ -4451,9 +4843,8 @@ LRESULT SettingsUI::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         if (activeSliderId_ < 0 && (hoverIndex_ != -1 || previewHoverIndex_ != -1)) {
             hoverIndex_ = -1;
             previewHoverIndex_ = -1;
-            if (activeTab_ <= MotionPage) {
-                StepLivePreview(1.0 / 60.0);
-            }
+            previewHoldHoverIndex_ = -1;
+            previewHoldUntilMs_ = 0;
             RequestRepaint();
         }
         return 0;
@@ -4530,6 +4921,9 @@ LRESULT SettingsUI::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             const HitItem& item = hitItems_[static_cast<size_t>(hoverIndex_)];
             if (item.kind == HitKind::ColorSwatch && item.id == 2 && !currentCfg_.customGlowColor2Hex.empty()) {
                 currentCfg_.customGlowColor2Hex.clear();
+                NotifyConfigChanged(true, true);
+            } else if (item.kind == HitKind::ColorSwatch && item.id == 4 && !currentCfg_.customShadowHex.empty()) {
+                currentCfg_.customShadowHex.clear();
                 NotifyConfigChanged(true, true);
             }
         }
@@ -4614,12 +5008,18 @@ LRESULT SettingsUI::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             UndoChange();
             return 0;
         }
+        if (wParam == 'S' && (GetKeyState(VK_CONTROL) & 0x8000)) {
+            SaveNow();
+            return 0;
+        }
         if (wParam == VK_ESCAPE) {
             if (inlineEditHwnd_) {
                 CommitSliderInlineEdit(false);
                 return 0;
             }
-            DestroyWindow(hwnd);
+            if (ConfirmDiscardOrSaveBeforeClose()) {
+                DestroyWindow(hwnd);
+            }
             return 0;
         }
         if (wParam == VK_TAB) {
@@ -4703,6 +5103,9 @@ LRESULT SettingsUI::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_CLOSE:
         FinishSliderDrag(false);
         CommitSliderInlineEdit(true);
+        if (!ConfirmDiscardOrSaveBeforeClose()) {
+            return 0;
+        }
         DestroyWindow(hwnd);
         return 0;
 

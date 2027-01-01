@@ -282,9 +282,14 @@ struct PrecompDart {
         const float targetHeadR = rHead * (1.0f - 0.12f * midPulse);
 
         if (d.isCapsA) {
-            const float baseStroke = L * 0.068f;
-            const float baseLen    = L * 0.98f;
-            const float baseHalfW  = L * 0.375f;
+            // Plump, rounded uppercase 'A' matching Skydive's exact 45.5 deg outer apex angle,
+            // rounded nose radius (~0.095L), outer width (0.435L), and hotspot alignment.
+            const float baseStroke = L * 0.095f;
+            const float baseLen    = L * 1.00f;
+            const float baseHalfW  = L * 0.435f;
+            const float restAlign  = 1.0f - SmoothStep(0.05f, 0.50f, morph);
+            d.restSideShift = 0.48f * baseStroke * restAlign;
+            d.restFwdShift  = -0.05f * baseStroke * restAlign;
             float apexX = 0.0f, footX = 0.0f, footYPos = 0.0f, footYNeg = 0.0f;
             if (growMode) {
                 const float grow    = 1.0f - Saturate(morph);
@@ -306,7 +311,7 @@ struct PrecompDart {
                 const float mMerge  = SmoothStep(0.32f, 0.96f, morph);
 
                 d.rCorner          = Lerp(baseStroke, targetHeadR, mCorner);
-                const float pivotX = Lerp(-L * 0.42f, 0.0f, mMerge);
+                const float pivotX = Lerp(-L * 0.40f, 0.0f, mMerge);
                 apexX              = Lerp(-baseStroke, pivotX, mLen);
                 footX              = Lerp(-(baseLen - baseStroke), pivotX, mLen);
                 const float wScale = 1.0f - std::pow(mWing, 0.85f);
@@ -319,12 +324,12 @@ struct PrecompDart {
             d.capsApex  = { apexX, 0.0f };
             d.capsFootL = { footX, -footYNeg };
             d.capsFootR = { footX,  footYPos };
-            const float barFrac = Lerp(0.12f, 0.67f, d.capsBarVis);
+            const float barFrac = Lerp(0.12f, 0.69f, d.capsBarVis);
             const float barX    = Lerp(apexX, footX, barFrac);
             d.capsBarL   = { barX, -footYNeg * barFrac };
             d.capsBarR   = { barX,  footYPos * barFrac };
-            d.capsBarRad = Lerp(d.rCorner * 0.55f, baseStroke * 0.88f, d.capsBarVis);
-            d.capsJoinK = 0.020f * L * d.capsBarVis;
+            d.capsBarRad = Lerp(d.rCorner * 0.55f, baseStroke * 0.78f, d.capsBarVis);
+            d.capsJoinK = 0.032f * L * d.capsBarVis;
             return d;
         }
 
@@ -487,11 +492,12 @@ struct PrecompDart {
     inline float Eval(Vec2 rel) const noexcept {
         Vec2 pLocal{ Dot(rel, fwd), Dot(rel, side) };
         if (isCapsA) {
-            float dL = SdSegment(pLocal, capsApex, capsFootL) - rCorner;
-            float dR = SdSegment(pLocal, capsApex, capsFootR) - rCorner;
+            Vec2 pCaps{ pLocal.x - restFwdShift, pLocal.y + restSideShift };
+            float dL = SdSegment(pCaps, capsApex, capsFootL) - rCorner;
+            float dR = SdSegment(pCaps, capsApex, capsFootR) - rCorner;
             float dOut = SMin(dL, dR, capsJoinK);
             if (capsBarVis > 0.01f) {
-                float dBar = SdSegment(pLocal, capsBarL, capsBarR) - capsBarRad;
+                float dBar = SdSegment(pCaps, capsBarL, capsBarR) - capsBarRad;
                 dOut = SMin(dOut, dBar, capsJoinK);
             }
             return dOut;
@@ -1060,9 +1066,12 @@ inline Vec2 ShapeVisualCenter(int shapeId, float L, float arrowCenterOff) noexce
 float EvalUnifiedCursorSDF(
     Vec2 rel, float L, float rHead, float ca, float sa, float morph,
     int prevShape, int currShape, float shapeBlend, float curveSpin,
-    int cursorStyle, float timeSec, bool growMode, const PrecompDart& dart, const PrecompDart& rightDart) noexcept {
+    int prevCursorStyle, int cursorStyle, float timeSec, bool growMode,
+    const PrecompDart& prevDart, const PrecompDart& prevRightDart,
+    const PrecompDart& dart, const PrecompDart& rightDart) noexcept {
 
-    if (prevShape != currShape && shapeBlend > 0.001f && shapeBlend < 0.999f &&
+    const bool styleDiff = (prevCursorStyle != cursorStyle);
+    if (!styleDiff && prevShape != currShape && shapeBlend > 0.001f && shapeBlend < 0.999f &&
         IsResizeShape(prevShape) && IsResizeShape(currShape)) {
         float ang = LerpSymmetricAxis(ResizeAxisAngle(prevShape), ResizeAxisAngle(currShape), shapeBlend);
         if (growMode && morph > 0.001f) {
@@ -1075,32 +1084,38 @@ float EvalUnifiedCursorSDF(
         return Lerp(dRot, Length(rel) - targetHeadR, SmoothStep(0.04f, 0.86f, morph));
     }
 
-    if (prevShape != currShape && shapeBlend > 0.001f && shapeBlend < 0.999f &&
+    if (!styleDiff && prevShape != currShape && shapeBlend > 0.001f && shapeBlend < 0.999f &&
         IsPanDirShape(prevShape) && IsPanDirShape(currShape)) {
         float ang = LerpAngleShortest(PanDirAngle(prevShape), PanDirAngle(currShape), shapeBlend);
         return SdPanDirShape(rel, L, ang, rHead, morph, growMode);
     }
 
     float grip = (prevShape == kShapeGrabbing || currShape == kShapeGrabbing) ? 1.0f : 0.0f;
-    if ((prevShape == kShapeGrab && currShape == kShapeGrabbing) ||
-        (prevShape == kShapeGrabbing && currShape == kShapeGrab)) {
+    if (!styleDiff &&
+        ((prevShape == kShapeGrab && currShape == kShapeGrabbing) ||
+         (prevShape == kShapeGrabbing && currShape == kShapeGrab))) {
         grip = Lerp(static_cast<float>(prevShape - kShapeGrab), static_cast<float>(currShape - kShapeGrab), shapeBlend);
         prevShape = currShape;
     }
 
-    const bool doBlend = (prevShape != currShape) && (shapeBlend > 0.001f) && (shapeBlend < 0.999f);
+    const bool doBlend = (prevShape != currShape || styleDiff) && (shapeBlend > 0.001f) && (shapeBlend < 0.999f);
     if (!doBlend) {
-        const int singleId = (shapeBlend <= 0.001f) ? prevShape : currShape;
-        return EvalSingleShape(singleId, rel, L, rHead, ca, sa, morph, curveSpin, cursorStyle, timeSec, grip, growMode, dart, rightDart);
+        const bool usePrev = (shapeBlend <= 0.001f);
+        const int singleId = usePrev ? prevShape : currShape;
+        const int singleStyle = usePrev ? prevCursorStyle : cursorStyle;
+        const PrecompDart& sDart = usePrev ? prevDart : dart;
+        const PrecompDart& sRightDart = usePrev ? prevRightDart : rightDart;
+        return EvalSingleShape(singleId, rel, L, rHead, ca, sa, morph, curveSpin, singleStyle, timeSec, grip, growMode, sDart, sRightDart);
     }
 
-    float arrowCenterOff = (cursorStyle == 2 || cursorStyle == 3) ? 0.0f : 1.0f;
-    Vec2 cPrev = ShapeVisualCenter(prevShape, L, arrowCenterOff);
-    Vec2 cCurr = ShapeVisualCenter(currShape, L, arrowCenterOff);
+    const float prevArrowCenterOff = (prevCursorStyle == 2 || prevCursorStyle == 3) ? 0.0f : 1.0f;
+    const float currArrowCenterOff = (cursorStyle == 2 || cursorStyle == 3) ? 0.0f : 1.0f;
+    Vec2 cPrev = ShapeVisualCenter(prevShape, L, prevArrowCenterOff);
+    Vec2 cCurr = ShapeVisualCenter(currShape, L, currArrowCenterOff);
     float shapePresence = 1.0f - SmoothStep(0.10f, 0.86f, morph);
     Vec2 centerShift = (cCurr - cPrev) * shapePresence;
 
-    float d0 = EvalSingleShape(prevShape, rel - centerShift * shapeBlend, L, rHead, ca, sa, morph, curveSpin, cursorStyle, timeSec, grip, growMode, dart, rightDart);
+    float d0 = EvalSingleShape(prevShape, rel - centerShift * shapeBlend, L, rHead, ca, sa, morph, curveSpin, prevCursorStyle, timeSec, grip, growMode, prevDart, prevRightDart);
     float d1 = EvalSingleShape(currShape, rel + centerShift * (1.0f - shapeBlend), L, rHead, ca, sa, morph, curveSpin, cursorStyle, timeSec, grip, growMode, dart, rightDart);
     float bridgeBoost = 0.032f * L * std::sin(shapeBlend * kPi) * shapePresence;
     return Lerp(d0, d1, shapeBlend) - bridgeBoost;
@@ -1171,10 +1186,13 @@ const ThemeColors& SdfRasterizer::ResolveThemeCached(const AppConfig& cfg) {
         cachedThemeKey_.arrowOpacity = cfg.arrowOpacity;
         cachedThemeKey_.glowStrength = cfg.glowStrength;
         cachedThemeKey_.glowWidth = cfg.glowWidth;
+        cachedThemeKey_.shadowOpacity = cfg.shadowOpacity;
+        cachedThemeKey_.shadowBlur = cfg.shadowBlur;
         cachedThemeKey_.customColorHex = cfg.customColorHex;
         cachedThemeKey_.customAccentHex = cfg.customAccentHex;
         cachedThemeKey_.customGlowColor2Hex = cfg.customGlowColor2Hex;
         cachedThemeKey_.customTrailHex = cfg.customTrailHex;
+        cachedThemeKey_.customShadowHex = cfg.customShadowHex;
         cachedTheme_ = cfg.ResolveTheme();
         hasCachedTheme_ = true;
     }
@@ -1253,7 +1271,10 @@ void SdfRasterizer::RenderToBuffer(
     const Vec3 arrowRimRGB{ theme.arrowRim.r, theme.arrowRim.g, theme.arrowRim.b };
     const float arrowRimA = std::clamp(theme.arrowRim.a + 0.16f * breathWave, 0.0f, 1.0f);
     const Vec3 arrowShadowRGB{ theme.arrowShadow.r, theme.arrowShadow.g, theme.arrowShadow.b };
-    const float arrowShadowA = std::clamp(theme.arrowShadow.a + 0.12f * breathWave, 0.0f, 1.0f);
+    const float arrowShadowA = (theme.arrowShadow.a > 0.001f)
+        ? std::clamp(theme.arrowShadow.a + 0.12f * breathWave, 0.0f, 1.0f)
+        : 0.0f;
+    const float shadowBlurScale = std::clamp(cfg.shadowBlur, 0.40f, 2.50f);
     const Vec3 trailCoreRGB{ theme.trailCore.r, theme.trailCore.g, theme.trailCore.b };
     const Vec3 trailEdgeRGB{ theme.trailEdge.r, theme.trailEdge.g, theme.trailEdge.b };
     const float trailEdgeA = theme.trailEdge.a;
@@ -1296,13 +1317,17 @@ void SdfRasterizer::RenderToBuffer(
     const float shapeBlend = Saturate(snap.shapeBlend);
     const float curveSpin = snap.curveSpin;
     const int cursorStyle = static_cast<int>(cfg.cursorStyle);
+    const int prevCursorStyle = (snap.prevCursorStyle >= 0 && snap.prevCursorStyle <= 8)
+        ? snap.prevCursorStyle
+        : cursorStyle;
     const int trailStyle = static_cast<int>(cfg.trailStyle);
     const float timeSec = snap.timeSec;
     const bool growMode = (cfg.morphAnimation == MorphAnimStyle::Grow);
 
-    const float arrowCenterStyle = (cursorStyle == 2 || cursorStyle == 3) ? 0.0f : 1.0f;
-    const float prevIsArrow = IsArrowLikeShape(prevShape) ? arrowCenterStyle : 0.0f;
-    const float currIsArrow = IsArrowLikeShape(currShape) ? arrowCenterStyle : 0.0f;
+    const float prevArrowCenterStyle = (prevCursorStyle == 2 || prevCursorStyle == 3) ? 0.0f : 1.0f;
+    const float currArrowCenterStyle = (cursorStyle == 2 || cursorStyle == 3) ? 0.0f : 1.0f;
+    const float prevIsArrow = IsArrowLikeShape(prevShape) ? prevArrowCenterStyle : 0.0f;
+    const float currIsArrow = IsArrowLikeShape(currShape) ? currArrowCenterStyle : 0.0f;
     const float arrowFactor = Lerp(prevIsArrow, currIsArrow, shapeBlend);
     const float textFactor = Lerp(
         (prevShape == kShapeIBeam || prevShape == kShapeVertText) ? 1.0f : 0.0f,
@@ -1311,7 +1336,8 @@ void SdfRasterizer::RenderToBuffer(
 
     const float breathMargin = (breathWave > 0.001f) ? (12.0f * dpi) : 0.0f;
     const float glowExtraMargin = std::max(0.0f, glowWidth - 1.0f) * 6.5f * dpi;
-    const float maxCursorR = cursorSize * 1.55f + 10.0f * dpi + breathMargin + glowExtraMargin;
+    const float shadowExtraMargin = std::max(0.0f, shadowBlurScale - 1.0f) * 5.0f * dpi;
+    const float maxCursorR = cursorSize * 1.55f + 10.0f * dpi + breathMargin + glowExtraMargin + shadowExtraMargin;
     const float maxCursorRSq = maxCursorR * maxCursorR;
     const float cursorPresenceBase = 1.0f - SmoothStep(0.08f, 0.85f + 0.14f * textFactor, morph);
     const float rimPresenceBase    = 1.0f - SmoothStep(0.04f, 0.62f + 0.32f * textFactor, morph);
@@ -1562,6 +1588,7 @@ void SdfRasterizer::RenderToBuffer(
             frame.slash = {slashX, slashY, slashZ, 0};
             frame.animation = { growMode ? 0.f : 1.f, breathWave, glowWidth, useRainbowCursor ? 1.f : 0.f };
             frame.glow2 = theme.glowColor2;
+            frame.shadowParams = { shadowBlurScale, (prevCursorStyle != cursorStyle) ? float(prevCursorStyle) : -1.f, 0.f, 0.f };
             for (int i = 0; i < trailCount; ++i) {
                 const auto& n = snap.trail[i];
                 frame.nodes[i] = {n.x - originX, n.y - originY, n.radius, n.alpha};
@@ -1574,7 +1601,7 @@ void SdfRasterizer::RenderToBuffer(
 
     // Precompute per-frame rim & halo constants
     const float aaCursor = std::max(0.62f, 0.70f * dpi);
-    const float slenderFactor = Lerp(ShapeSlenderWeight(prevShape, cursorStyle), ShapeSlenderWeight(currShape, cursorStyle), shapeBlend);
+    const float slenderFactor = Lerp(ShapeSlenderWeight(prevShape, prevCursorStyle), ShapeSlenderWeight(currShape, cursorStyle), shapeBlend);
     const float highContrastBoost = SmoothStep(0.92f, 0.98f, arrowRimA);
     const float rimWidth = (Lerp(1.02f, 0.92f, slenderFactor) + 0.14f * highContrastBoost * (1.0f - 0.65f * slenderFactor)) * dpi;
     const float outerExtend = (0.52f * slenderFactor + 0.24f * highContrastBoost + std::max(0.0f, glowWidth - 1.0f) * 0.45f) * dpi;
@@ -1582,7 +1609,7 @@ void SdfRasterizer::RenderToBuffer(
                                  (1.0f + 0.55f * std::max(0.0f, glowWidth - 1.0f));
     const float haloBoost = (trailStyle == 1 || trailStyle == 4) ? (0.60f + glowBoost * 0.95f) : (0.38f + glowBoost * 0.85f);
     const float haloAlphaScale = (trailEdgeA * haloBoost + 0.32f * heat) * Lerp(1.0f, glowAlphaBoost, 0.55f);
-    const float shadowBlur = 3.1f * dpi;
+    const float shadowBlur = 3.1f * shadowBlurScale * dpi;
     const float invShadowHalf = 1.0f / std::max(shadowBlur * 0.55f, 1.0f);
     const float auraR = (5.5f * glowWidth + 9.5f * breathWave) * dpi;
     const float invAuraHalf = 1.0f / std::max(auraR * 0.45f, 1.0f);
@@ -1599,6 +1626,13 @@ void SdfRasterizer::RenderToBuffer(
         ? PrecompDart::Build(cursorSize, rHead, std::cos(kRestAngleRad), std::sin(kRestAngleRad),
                              morph, 0.0f, (cursorStyle == 2 || cursorStyle == 3) ? 1 : cursorStyle, growMode)
         : PrecompDart{};
+    const PrecompDart prevPrecompDart = (prevCursorStyle != cursorStyle)
+        ? PrecompDart::Build(cursorSize, rHead, ca, sa, morph, curveSpin, prevCursorStyle, growMode)
+        : precompDart;
+    const PrecompDart prevRightDart = (prevCursorStyle != cursorStyle && prevShape == kShapeRightArrow)
+        ? PrecompDart::Build(cursorSize, rHead, std::cos(kRestAngleRad), std::sin(kRestAngleRad),
+                             morph, 0.0f, (prevCursorStyle == 2 || prevCursorStyle == 3) ? 1 : prevCursorStyle, growMode)
+        : rightDart;
     const float shadowEvalCutoff = shadowBlur * 1.5f + 2.0f * dpi;
 
     // 5. Shade ONLY occupied 16x16 tiles (pixel-center sampling: x + 0.5f, y + 0.5f)
@@ -1647,13 +1681,17 @@ void SdfRasterizer::RenderToBuffer(
                     if (nearHead) {
                         dCursor = EvalUnifiedCursorSDF(
                             rel, cursorSize, rHead, ca, sa, morph,
-                            prevShape, currShape, shapeBlend, curveSpin, cursorStyle, timeSec, growMode, precompDart, rightDart);
+                            prevShape, currShape, shapeBlend, curveSpin,
+                            prevCursorStyle, cursorStyle, timeSec, growMode,
+                            prevPrecompDart, prevRightDart, precompDart, rightDart);
                         // 1-Lipschitz SDF triangle inequality: |d(p - shadowOff) - d(p)| <= |shadowOff| = 1.35*dpi.
-                        // Skip the second full SDF evaluation whenever pixel is guaranteed outside shadow blur!
-                        if (showArrow && cursorPresence > 0.005f && dCursor < shadowEvalCutoff) {
+                        // Skip the second full SDF evaluation whenever shadow is disabled or pixel is outside blur!
+                        if (showArrow && arrowShadowA > 0.001f && cursorPresence > 0.005f && dCursor < shadowEvalCutoff) {
                             dShadow = EvalUnifiedCursorSDF(
                                 rel - shadowOff, cursorSize, rHead, ca, sa, morph,
-                                prevShape, currShape, shapeBlend, curveSpin, cursorStyle, timeSec, growMode, precompDart, rightDart);
+                                prevShape, currShape, shapeBlend, curveSpin,
+                                prevCursorStyle, cursorStyle, timeSec, growMode,
+                                prevPrecompDart, prevRightDart, precompDart, rightDart);
                         }
                     }
 
@@ -1831,11 +1869,11 @@ void SdfRasterizer::RenderToBuffer(
                         const float outsideMask = showArrow
                             ? 1.0f
                             : SmoothStep(-0.20f * dpi, 0.65f * dpi, dCursor);
-                        if (showArrow && dShadow < shadowBlur * 1.5f) {
+                        if (showArrow && arrowShadowA > 0.001f && dShadow < shadowBlur * 1.5f) {
                             const float shPos = dShadow + 0.35f * dpi;
                             const float shExp = (shPos <= 0.0f) ? 1.0f : std::exp(-shPos * invShadowHalf);
                             const float shadowCov = shExp * (1.0f - SmoothStep(-0.5f * dpi, shadowBlur * 1.5f, dShadow));
-                            const float shadowMult = useBackdropInvert ? 0.42f : 1.0f;
+                            const float shadowMult = useBackdropInvert ? 0.75f : 1.0f;
                             const float sA = shadowCov * arrowShadowA * cursorPresence * shadowMult;
                             if (sA > 0.0005f) {
                                 const Vec3 shadowCol = hasGlowGrad

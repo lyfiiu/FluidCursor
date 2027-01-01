@@ -27,6 +27,7 @@ cbuffer FrameCB : register(b0)
     float4 slashParams;        // xy = unit tangent, z = blade intensity
     float4 morphAnimParams;    // x = morphAnimation (0=Grow, 1=Spin), y = breathWave [0..1], z = glowWidth [0.3..3.0], w = rainbowCursor (0 or 1)
     float4 glow2Color;         // rgb = 2nd glow gradient color, a = 1 if enabled else 0
+    float4 shadowParams;       // x = shadowBlur [0.4..2.5], y = prevCursorStyle (-1 or 0..8)
 
     float4 trailNodes[128];    // xy = local px, z = radius px, w = normalized alpha [0..1]
 #ifndef FC_COMPUTE
@@ -219,7 +220,7 @@ float sdGrabShape(float2 rel, float L, float grip)
     return hand * L;
 }
 
-// 0g: CapsLock uppercase 'A' pointer (same slant frame & Grow/Spin morph physics as arrow pointer styles)
+// 0g: CapsLock uppercase 'A' pointer (plump rounded silhouette matching Skydive's exact 45.5 deg apex angle & hotspot)
 float sdCapsACursor(float2 rel, float L, float rHead, float angle, float morph, float curveSpin, bool growMode)
 {
     float ca = cos(angle);
@@ -228,9 +229,11 @@ float sdCapsACursor(float2 rel, float L, float rHead, float angle, float morph, 
     float2 side = float2(-sa, ca);
     float2 pLocal = float2(dot(rel, fwd), dot(rel, side));
 
-    float baseStroke = L * 0.068;
-    float baseLen    = L * 0.98;
-    float baseHalfW  = L * 0.375;
+    float baseStroke = L * 0.095;
+    float baseLen    = L * 1.00;
+    float baseHalfW  = L * 0.435;
+    float restAlign  = 1.0 - smoothstep(0.05, 0.50, morph);
+    pLocal = float2(pLocal.x + 0.05 * baseStroke * restAlign, pLocal.y + 0.48 * baseStroke * restAlign);
     float midPulse   = sin(saturate(morph) * PI);
     float targetHeadR = rHead * (1.0 - 0.12 * midPulse);
 
@@ -258,7 +261,7 @@ float sdCapsACursor(float2 rel, float L, float rHead, float angle, float morph, 
         float mMerge  = smoothstep(0.32, 0.96, morph);
 
         rCorner        = lerp(baseStroke, targetHeadR, mCorner);
-        float pivotX   = lerp(-L * 0.42, 0.0, mMerge);
+        float pivotX   = lerp(-L * 0.40, 0.0, mMerge);
         apexX          = lerp(-baseStroke, pivotX, mLen);
         footX          = lerp(-(baseLen - baseStroke), pivotX, mLen);
         float wScale   = 1.0 - pow(mWing, 0.85);
@@ -272,17 +275,17 @@ float sdCapsACursor(float2 rel, float L, float rHead, float angle, float morph, 
     float2 apexPt  = float2(apexX, 0.0);
     float2 footLPt = float2(footX, -footYNeg);
     float2 footRPt = float2(footX,  footYPos);
-    float joinK    = 0.020 * L * barVis;
+    float joinK    = 0.032 * L * barVis;
     float dL       = sdSegment(pLocal, apexPt, footLPt) - rCorner;
     float dR       = sdSegment(pLocal, apexPt, footRPt) - rCorner;
     float dOut     = smin(dL, dR, joinK);
     if (barVis > 0.01)
     {
-        float barFrac  = lerp(0.12, 0.67, barVis);
+        float barFrac  = lerp(0.12, 0.69, barVis);
         float barX     = lerp(apexX, footX, barFrac);
         float2 barLPt  = float2(barX, -footYNeg * barFrac);
         float2 barRPt  = float2(barX,  footYPos * barFrac);
-        float barRad   = lerp(rCorner * 0.55, baseStroke * 0.88, barVis);
+        float barRad   = lerp(rCorner * 0.55, baseStroke * 0.78, barVis);
         float dBar     = sdSegment(pLocal, barLPt, barRPt) - barRad;
         dOut           = smin(dOut, dBar, joinK);
     }
@@ -1322,12 +1325,14 @@ float EvalUnifiedCursorSDF(
     int currShape,
     float shapeBlend,
     float curveSpin,
+    int prevCursorStyle,
     int cursorStyle,
     float timeSec,
     bool growMode)
 {
+    bool styleDiff = (prevCursorStyle != cursorStyle);
     [branch]
-    if (prevShape != currShape && shapeBlend > 0.001 && shapeBlend < 0.999 &&
+    if (!styleDiff && prevShape != currShape && shapeBlend > 0.001 && shapeBlend < 0.999 &&
         IsResizeShape(prevShape) && IsResizeShape(currShape))
     {
         float ang = LerpSymmetricAxis(ResizeAxisAngle(prevShape), ResizeAxisAngle(currShape), shapeBlend);
@@ -1343,7 +1348,7 @@ float EvalUnifiedCursorSDF(
     }
 
     [branch]
-    if (prevShape != currShape && shapeBlend > 0.001 && shapeBlend < 0.999 &&
+    if (!styleDiff && prevShape != currShape && shapeBlend > 0.001 && shapeBlend < 0.999 &&
         IsPanDirShape(prevShape) && IsPanDirShape(currShape))
     {
         float ang = LerpAngleShortest(PanDirAngle(prevShape), PanDirAngle(currShape), shapeBlend);
@@ -1351,18 +1356,22 @@ float EvalUnifiedCursorSDF(
     }
 
     float grip = (prevShape == SHAPE_GRABBING || currShape == SHAPE_GRABBING) ? 1.0 : 0.0;
-    if ((prevShape == SHAPE_GRAB && currShape == SHAPE_GRABBING) ||
-        (prevShape == SHAPE_GRABBING && currShape == SHAPE_GRAB))
+    if (!styleDiff &&
+        ((prevShape == SHAPE_GRAB && currShape == SHAPE_GRABBING) ||
+         (prevShape == SHAPE_GRABBING && currShape == SHAPE_GRAB)))
     {
         grip = lerp((float)(prevShape - SHAPE_GRAB), (float)(currShape - SHAPE_GRAB), shapeBlend);
         prevShape = currShape; // Single parametric hand for both directions.
     }
-    bool doBlend = (prevShape != currShape) && (shapeBlend > 0.001) && (shapeBlend < 0.999);
-    int singleId = (shapeBlend <= 0.001) ? prevShape : currShape;
+    bool doBlend = (prevShape != currShape || styleDiff) && (shapeBlend > 0.001) && (shapeBlend < 0.999);
+    bool usePrevSingle = (shapeBlend <= 0.001);
+    int singleId = usePrevSingle ? prevShape : currShape;
+    int singleStyle = usePrevSingle ? prevCursorStyle : cursorStyle;
 
-    float arrowCenterOff = (cursorStyle == 2 || cursorStyle == 3) ? 0.0 : 1.0;
-    float2 cPrev = ShapeVisualCenter(prevShape, L, arrowCenterOff);
-    float2 cCurr = ShapeVisualCenter(currShape, L, arrowCenterOff);
+    float prevArrowCenterOff = (prevCursorStyle == 2 || prevCursorStyle == 3) ? 0.0 : 1.0;
+    float currArrowCenterOff = (cursorStyle == 2 || cursorStyle == 3) ? 0.0 : 1.0;
+    float2 cPrev = ShapeVisualCenter(prevShape, L, prevArrowCenterOff);
+    float2 cCurr = ShapeVisualCenter(currShape, L, currArrowCenterOff);
     float shapePresence = 1.0 - smoothstep(0.10, 0.86, morph);
     float2 centerShift = (cCurr - cPrev) * shapePresence;
 
@@ -1372,12 +1381,13 @@ float EvalUnifiedCursorSDF(
     for (int k = 0; k < passCount; ++k)
     {
         int sid = doBlend ? ((k == 0) ? prevShape : currShape) : singleId;
+        int csty = doBlend ? ((k == 0) ? prevCursorStyle : cursorStyle) : singleStyle;
         float2 pEval = rel;
         if (doBlend)
         {
             pEval = (k == 0) ? (rel - centerShift * shapeBlend) : (rel + centerShift * (1.0 - shapeBlend));
         }
-        float d = EvalSingleShape(sid, pEval, L, rHead, arrowAngle, morph, curveSpin, cursorStyle, timeSec, grip, growMode);
+        float d = EvalSingleShape(sid, pEval, L, rHead, arrowAngle, morph, curveSpin, csty, timeSec, grip, growMode);
         if (k == 0) d0 = d;
         else d1 = d;
     }
@@ -1494,20 +1504,24 @@ float4 ShadeCursor(VSOut inp, int firstSegment, int endSegment)
     float curveSpin = shapeState.w;
 
     int cursorStyle = (int)round(variantParams.x);
+    int prevCursorStyle = (shadowParams.y >= -0.5) ? (int)round(shadowParams.y) : cursorStyle;
     int trailStyle  = (int)round(variantParams.y);
     float timeSec   = variantParams.z;
     bool growMode   = (morphAnimParams.x < 0.5);
     float breathWave = saturate(morphAnimParams.y);
     float glowWidth  = clamp(morphAnimParams.z > 0.01 ? morphAnimParams.z : 1.0, 0.30, 3.00);
+    float shadowBlurScale = clamp(shadowParams.x > 0.01 ? shadowParams.x : 1.0, 0.40, 2.50);
+    float shadowBlur = 3.1 * shadowBlurScale * dpi;
     bool hasGlowGrad = (glow2Color.a > 0.5);
 
     float ca = cos(angle);
     float sa = sin(angle);
     float2 fwd = float2(ca, sa);
 
-    float arrowCenterStyle = (cursorStyle == 2 || cursorStyle == 3) ? 0.0 : 1.0;
-    float prevIsArrow = IsArrowLikeShape(prevShape) ? arrowCenterStyle : 0.0;
-    float currIsArrow = IsArrowLikeShape(currShape) ? arrowCenterStyle : 0.0;
+    float prevArrowCenterStyle = (prevCursorStyle == 2 || prevCursorStyle == 3) ? 0.0 : 1.0;
+    float currArrowCenterStyle = (cursorStyle == 2 || cursorStyle == 3) ? 0.0 : 1.0;
+    float prevIsArrow = IsArrowLikeShape(prevShape) ? prevArrowCenterStyle : 0.0;
+    float currIsArrow = IsArrowLikeShape(currShape) ? currArrowCenterStyle : 0.0;
     float arrowFactor = lerp(prevIsArrow, currIsArrow, shapeBlend);
     float textFactor = lerp(
         (prevShape == SHAPE_IBEAM || prevShape == SHAPE_VERT_TEXT) ? 1.0 : 0.0,
@@ -1522,7 +1536,8 @@ float4 ShadeCursor(VSOut inp, int firstSegment, int endSegment)
     float2 rel = pix - head;
     float breathMargin = (breathWave > 0.001) ? (12.0 * dpi) : 0.0;
     float glowExtraMargin = max(0.0, glowWidth - 1.0) * 6.5 * dpi;
-    float maxCursorR = cursorSize * 1.55 + 10.0 * dpi + breathMargin + glowExtraMargin;
+    float shadowExtraMargin = max(0.0, shadowBlurScale - 1.0) * 5.0 * dpi;
+    float maxCursorR = cursorSize * 1.55 + 10.0 * dpi + breathMargin + glowExtraMargin + shadowExtraMargin;
     bool drawFullCursor = (showCursor > 0.5);
     bool nearHead = (drawFullCursor || breathWave > 0.005) && (dot(rel, rel) <= maxCursorR * maxCursorR);
     float cursorPresence = nearHead ? (1.0 - smoothstep(0.08, 0.85 + 0.14 * textFactor, morph)) : 0.0;
@@ -1532,17 +1547,18 @@ float4 ShadeCursor(VSOut inp, int firstSegment, int endSegment)
     if (nearHead)
     {
         float2 shadowOff = float2(0.0, 1.35 * dpi);
-        int evalPasses = (drawFullCursor && cursorPresence > 0.005) ? 2 : 1;
+        float shadowEvalCutoff = shadowBlur * 1.5 + 2.0 * dpi;
+        int evalPasses = (drawFullCursor && arrowShadowColor.a > 0.001 && cursorPresence > 0.005) ? 2 : 1;
         [loop]
         for (int p = 0; p < evalPasses; ++p)
         {
             float2 pRel = (p == 0) ? rel : (rel - shadowOff);
             float d = EvalUnifiedCursorSDF(
                 pRel, cursorSize, rHead, angle, morph,
-                prevShape, currShape, shapeBlend, curveSpin, cursorStyle, timeSec, growMode);
+                prevShape, currShape, shapeBlend, curveSpin, prevCursorStyle, cursorStyle, timeSec, growMode);
             if (p == 0) {
                 dCursor = d;
-                if (d >= 6.65 * dpi) break;
+                if (d >= shadowEvalCutoff) break;
             } else dShadow = d;
         }
     }
@@ -1875,9 +1891,8 @@ inline constexpr const char* kFluidCursorHLSL_Part4 = R"HLSL(
     if (nearHead && cursorPresence > 0.005)
     {
         float outsideMask = drawFullCursor ? 1.0 : smoothstep(-0.20 * dpi, 0.65 * dpi, dCursor);
-        if (drawFullCursor)
+        if (drawFullCursor && arrowShadowColor.a > 0.001 && dShadow < shadowBlur * 1.5)
         {
-            float shadowBlur = 3.1 * dpi;
             float shadowCov = exp(-max(dShadow + 0.35 * dpi, 0.0) / max(shadowBlur * 0.55, 1.0)) *
                               (1.0 - smoothstep(-0.5 * dpi, shadowBlur * 1.5, dShadow));
             float sA = shadowCov * arrowShadowColor.a * cursorPresence;
@@ -1933,13 +1948,13 @@ inline constexpr const char* kFluidCursorHLSL_Part4 = R"HLSL(
         float prevSlender = (prevShape == SHAPE_IBEAM || prevShape == SHAPE_VERT_TEXT || prevShape == SHAPE_CROSS ||
                              prevShape == SHAPE_WAIT || prevShape == SHAPE_NO ||
                              prevShape == SHAPE_ZOOM_IN || prevShape == SHAPE_ZOOM_OUT ||
-                             (IsArrowLikeShape(prevShape) && cursorStyle == 2))
+                             (IsArrowLikeShape(prevShape) && prevCursorStyle == 2))
             ? 1.0
             : ((IsResizeShape(prevShape) || IsPanShape(prevShape) || prevShape == SHAPE_MOVEALL || prevShape == SHAPE_UPARROW ||
                 prevShape == SHAPE_COL_RESIZE || prevShape == SHAPE_ROW_RESIZE || prevShape == SHAPE_CELL ||
                 prevShape == SHAPE_APPSTARTING || prevShape == SHAPE_HELP || prevShape == SHAPE_PIN ||
                 prevShape == SHAPE_PERSON || prevShape == SHAPE_COPY || prevShape == SHAPE_ALIAS ||
-                ((IsArrowLikeShape(prevShape) || prevShape == SHAPE_RIGHT_ARROW) && cursorStyle == 8)) ? 0.50 : 0.0);
+                ((IsArrowLikeShape(prevShape) || prevShape == SHAPE_RIGHT_ARROW) && prevCursorStyle == 8)) ? 0.50 : 0.0);
         float currSlender = (currShape == SHAPE_IBEAM || currShape == SHAPE_VERT_TEXT || currShape == SHAPE_CROSS ||
                              currShape == SHAPE_WAIT || currShape == SHAPE_NO ||
                              currShape == SHAPE_ZOOM_IN || currShape == SHAPE_ZOOM_OUT ||

@@ -60,7 +60,14 @@ constexpr bool IsShellUiWindowClass(std::wstring_view className) noexcept {
            className == L"MultitaskingViewFrame" ||
            className == L"TaskSwitcherWnd" ||
            className == L"TaskSwitcherOverlayWnd" ||
-           className == L"XamlExplorerHostIslandWindow";
+           className == L"XamlExplorerHostIslandWindow" ||
+           className == L"Xaml_WindowedPopupClass" ||
+           className == L"PopupHost" ||
+           className == L"Microsoft.UI.Content.PopupWindowSiteBridge" ||
+           className == L"Windows.UI.Composition.DesktopWindowContentBridge" ||
+           className == L"NotifyIconOverflowWindow" ||
+           className == L"TopLevelWindowForOverflowXamlIsland" ||
+           className == L"ControlCenterWindow";
 }
 
 constexpr bool EqualsAsciiIgnoreCase(std::wstring_view a, std::wstring_view b) noexcept {

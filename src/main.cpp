@@ -2,6 +2,7 @@
 #include "caps_indicator.h"
 #include "config.h"
 #include "cursor_guard.h"
+#include "fluent_menu.h"
 #include "input_wake.h"
 #include "motion_engine.h"
 #include "d3d_renderer.h"
@@ -66,12 +67,15 @@ struct HardwareCursorVisualKey {
     int arrowOpacityPct = 94;
     int glowStrengthPct = 18;
     int glowWidthPct = 100;
+    int shadowOpacityPct = 30;
+    int shadowBlurPct = 100;
     int scalePct = 100;
     bool capsLockA = false;
     std::string customColorHex;
     std::string customAccentHex;
     std::string customGlowColor2Hex;
     std::string customTrailHex;
+    std::string customShadowHex;
 
     bool operator==(const HardwareCursorVisualKey& o) const {
         return preset == o.preset && basePreset == o.basePreset &&
@@ -81,12 +85,15 @@ struct HardwareCursorVisualKey {
                arrowOpacityPct == o.arrowOpacityPct &&
                glowStrengthPct == o.glowStrengthPct &&
                glowWidthPct == o.glowWidthPct &&
+               shadowOpacityPct == o.shadowOpacityPct &&
+               shadowBlurPct == o.shadowBlurPct &&
                scalePct == o.scalePct &&
                capsLockA == o.capsLockA &&
                customColorHex == o.customColorHex &&
                customAccentHex == o.customAccentHex &&
                customGlowColor2Hex == o.customGlowColor2Hex &&
-               customTrailHex == o.customTrailHex;
+               customTrailHex == o.customTrailHex &&
+               customShadowHex == o.customShadowHex;
     }
     bool operator!=(const HardwareCursorVisualKey& o) const { return !(*this == o); }
 };
@@ -101,12 +108,15 @@ HardwareCursorVisualKey MakeHardwareCursorKey(const AppConfig& cfg, float effect
     k.arrowOpacityPct = static_cast<int>(std::lround(cfg.arrowOpacity * 100.0f));
     k.glowStrengthPct = static_cast<int>(std::lround(cfg.glowStrength * 100.0f));
     k.glowWidthPct = static_cast<int>(std::lround(cfg.glowWidth * 100.0f));
+    k.shadowOpacityPct = static_cast<int>(std::lround(cfg.shadowOpacity * 100.0f));
+    k.shadowBlurPct = static_cast<int>(std::lround(cfg.shadowBlur * 100.0f));
     k.scalePct = static_cast<int>(std::lround(effectiveScale * 100.0f));
     k.capsLockA = capsLockA;
     k.customColorHex = cfg.customColorHex;
     k.customAccentHex = cfg.customAccentHex;
     k.customGlowColor2Hex = cfg.customGlowColor2Hex;
     k.customTrailHex = cfg.customTrailHex;
+    k.customShadowHex = cfg.customShadowHex;
     return k;
 }
 
@@ -559,7 +569,7 @@ int RunApplyUpdateHelper(DWORD parentPid, const std::wstring& stageDir, const st
             CopyFileW(bak.c_str(), dst.c_str(), FALSE);
         }
         fs::remove_all(backupDir, ec);
-        MessageBoxW(nullptr, L"FluidCursor update failed. Previous files have been restored.", L"FluidCursor", MB_OK | MB_ICONWARNING);
+        ShowFluentMessageBox(nullptr, L"FluidCursor update failed. Previous files have been restored.", L"FluidCursor", MB_OK | MB_ICONWARNING);
         return 3;
     }
 
@@ -624,6 +634,10 @@ public:
         configMgr_->Load();
         fc::i18n::Init(std::filesystem::path(GetExeDirectory()) / L"locales");
         fc::i18n::Select(configMgr_->Get().language);
+        SetFluentThemeMode(static_cast<int>(configMgr_->Get().uiTheme));
+        SetFluentDialogButtonLabels(
+            fc::i18n::Tr(L"OK"), fc::i18n::Tr(L"Yes"),
+            fc::i18n::Tr(L"No"), fc::i18n::Tr(L"Cancel"));
 
         // Offline GPU visual verification modes
         if (!previewOutPath.empty() || !shapesOutPath.empty() || !recoveryOutPath.empty()) {
@@ -724,7 +738,7 @@ public:
             } else {
                 diag += fc::i18n::Tr(L"Check whether UAC is disabled, \"Run as administrator\" is checked on FluidCursor.exe, or Group Policy restricts UIAccess applications.");
             }
-            MessageBoxW(parent, diag.c_str(), fc::i18n::Tr(L"System UI overlay did not activate"), MB_OK | MB_ICONWARNING);
+            ShowFluentMessageBox(parent, diag.c_str(), fc::i18n::Tr(L"System UI overlay did not activate"), MB_OK | MB_ICONWARNING);
         }
 
         MSG msg{};
@@ -938,9 +952,13 @@ private:
     }
 
     void ApplyLiveWindowPolicies(const AppConfig& cfg, bool forceAll = false) {
+        SetFluentThemeMode(static_cast<int>(cfg.uiTheme));
         const bool langChanged = forceAll || (cfg.language != appliedLang_);
         if (langChanged) {
             fc::i18n::Select(cfg.language);
+            SetFluentDialogButtonLabels(
+                fc::i18n::Tr(L"OK"), fc::i18n::Tr(L"Yes"),
+                fc::i18n::Tr(L"No"), fc::i18n::Tr(L"Cancel"));
             appliedLang_ = cfg.language;
             capsIndicator_.RefreshLanguage();
         }
@@ -1088,7 +1106,7 @@ private:
             HWND parent = settingsUI_.IsOpen() ? settingsUI_.Handle() : nullptr;
             if (!ok) {
                 resetIdle();
-                int ans = MessageBoxW(
+                int ans = ShowFluentMessageBox(
                     parent,
                     fc::i18n::Tr(L"Could not connect to GitHub Releases. Check your network or proxy.\n\nOpen the releases page in your browser?"),
                     fc::i18n::Tr(L"Check for updates"),
@@ -1102,7 +1120,7 @@ private:
             if (rel.draft || rel.prerelease || !IsVersionNewer(rel.tag, kAppVersionA)) {
                 resetIdle();
                 std::wstring msg = std::wstring(fc::i18n::Tr(L"You have the latest version (v")) + kAppVersionW + L"）。";
-                MessageBoxW(parent, msg.c_str(), fc::i18n::Tr(L"Check for updates"), MB_OK | MB_ICONINFORMATION);
+                ShowFluentMessageBox(parent, msg.c_str(), fc::i18n::Tr(L"Check for updates"), MB_OK | MB_ICONINFORMATION);
                 return;
             }
 
@@ -1114,7 +1132,7 @@ private:
                 std::wstring msg = std::wstring(fc::i18n::Tr(L"New version found ")) + wTag +
                                    fc::i18n::Tr(L" (current version v") + kAppVersionW +
                                    fc::i18n::Tr(L").\n\nDownload and install now (your config.json will be preserved)?\nClick No to open GitHub Releases instead.");
-                int ans = MessageBoxW(parent, msg.c_str(), fc::i18n::Tr(L"New version available"), MB_YESNOCANCEL | MB_ICONINFORMATION);
+                int ans = ShowFluentMessageBox(parent, msg.c_str(), fc::i18n::Tr(L"New version available"), MB_YESNOCANCEL | MB_ICONINFORMATION);
                 if (ans == IDNO) {
                     resetIdle();
                     ShellExecuteW(nullptr, L"open", L"https://github.com/lyfiiu/FluidCursor/releases/latest", nullptr, nullptr, SW_SHOWNORMAL);
@@ -1192,7 +1210,7 @@ private:
                 if (!stagedOk) {
                     fs::remove_all(stageDir, ec);
                     resetIdle();
-                    int openAns = MessageBoxW(
+                    int openAns = ShowFluentMessageBox(
                         parent,
                         fc::i18n::Tr(L"Update download or verification failed. Open GitHub Releases in your browser instead?"),
                         fc::i18n::Tr(L"Check for updates"),
@@ -1224,7 +1242,7 @@ private:
             std::wstring msg = std::wstring(fc::i18n::Tr(L"New version found ")) + wTag +
                                fc::i18n::Tr(L" (current version v") + kAppVersionW +
                                fc::i18n::Tr(L").\n\nOpen GitHub Releases to download it?");
-            int ans = MessageBoxW(parent, msg.c_str(), fc::i18n::Tr(L"New version available"), MB_YESNO | MB_ICONINFORMATION);
+            int ans = ShowFluentMessageBox(parent, msg.c_str(), fc::i18n::Tr(L"New version available"), MB_YESNO | MB_ICONINFORMATION);
             if (ans == IDYES) {
                 ShellExecuteW(nullptr, L"open", L"https://github.com/lyfiiu/FluidCursor/releases/latest", nullptr, nullptr, SW_SHOWNORMAL);
             }
@@ -1339,7 +1357,7 @@ private:
         HWND parent = settingsUI_.IsOpen() ? settingsUI_.Handle() : hostHwnd_;
         if (uiAccessActive_) {
             if (UIAccessInstaller::IsInstalledBySetup(GetExeDirectory())) {
-                int ans = MessageBoxW(
+                int ans = ShowFluentMessageBox(
                     parent,
                     fc::i18n::Tr(L"The system UI overlay (UIAccess) is active.\n\nClick Yes to disable UIAccess and remove its locally trusted self-signed certificate (FluidCursor stays installed; uninstall anytime from Windows Settings > Apps)."),
                     fc::i18n::Tr(L"Disable system UI overlay"),
@@ -1351,7 +1369,7 @@ private:
                 }
                 return;
             }
-            int ans = MessageBoxW(
+            int ans = ShowFluentMessageBox(
                 parent,
                 fc::i18n::Tr(L"The system UI overlay (UIAccess) is active.\n\nClick Yes to uninstall Program Files\\FluidCursor and remove its locally trusted self-signed certificate."),
                 fc::i18n::Tr(L"Uninstall system UI overlay"),
@@ -1363,14 +1381,14 @@ private:
             }
         } else {
             if (!UIAccessInstaller::IsUacLuaEnabled()) {
-                int cont = MessageBoxW(
+                int cont = ShowFluentMessageBox(
                     parent,
                     fc::i18n::Tr(L"Windows UAC (EnableLUA) is currently disabled on this system. Windows refuses to grant UIAccess permission while EnableLUA is 0.\n\nEnable UAC (EnableLUA = 1) and reboot Windows first if you need system UI overlay. Continue anyway?"),
                     fc::i18n::Tr(L"UAC disabled"),
                     MB_YESNO | MB_ICONWARNING);
                 if (cont != IDYES) return;
             }
-            int ans = MessageBoxW(
+            int ans = ShowFluentMessageBox(
                 parent,
                 (std::wstring(fc::i18n::Tr(L"Windows requires UIAccess permission to draw over Start, system controls and IME candidate windows.\n\n")) + fc::i18n::Tr(L"Click Yes to request administrator approval and do the following (no SDK required):\n") + fc::i18n::Tr(L"1. Update C:\\Program Files\\FluidCursor, preserve existing configuration or import portable settings.\n") + fc::i18n::Tr(L"2. Add a UIAccess manifest and create a locally trusted self-signed certificate.\n") + fc::i18n::Tr(L"3. Restart with system UI overlay (uninstall from Settings at any time).\n\nContinue?")).c_str(),
                 fc::i18n::Tr(L"Enable system UI overlay (UIAccess)"),
@@ -1856,48 +1874,13 @@ private:
         default:
             if (cmd >= CMD_USER_PRESET_BASE && cmd <= CMD_USER_PRESET_MAX) {
                 const size_t idx = static_cast<size_t>(cmd - CMD_USER_PRESET_BASE);
-                // Applying a preset from the tray replaces the whole current appearance and
-                // saves it, then SyncSettingsWindow() -> SyncFromState() -> AdoptConfig()
-                // clears the Settings Undo history (the Undo button lives in Settings).
-                // That makes this path impossible to undo, unlike the same command in the
-                // Settings "My presets" menu, so ask before doing it. The row is named the
-                // same way as the tray menu entry built in tray_ui.cpp.
-                std::string slotName;
-                std::wstring presetName;
-                bool canApply = false;
-                {
-                    std::lock_guard<std::mutex> lk(configMutex_);
-                    const AppConfig& cur = configMgr_->Get();
-                    if (idx < cur.userPresets.size() && cur.userPresets[idx].valid) {
-                        canApply = true;
-                        slotName = cur.userPresets[idx].name;
-                        presetName = Utf8ToWideStr(slotName);
-                        if (presetName.empty())
-                            presetName = std::wstring(fc::i18n::Tr(L"My preset")) + L" " + std::to_wstring(idx + 1);
-                    }
-                }
-                if (canApply) {
-                    const std::wstring prompt =
-                        std::wstring(fc::i18n::Tr(L"Apply this saved preset? This replaces the current settings and clears the Undo history.")) +
-                        L"\n\n" + presetName;
-                    const HWND owner = settingsUI_.IsOpen() ? settingsUI_.Handle() : hostHwnd_;
-                    if (MessageBoxW(owner, prompt.c_str(), fc::i18n::Tr(L"Apply preset"),
-                                    MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDYES) {
-                        break;
-                    }
-                }
                 bool applied = false;
                 {
                     std::lock_guard<std::mutex> lk(configMutex_);
-                    const AppConfig& cur = configMgr_->Get();
-                    // config.json can hot-reload while the prompt is open; apply only if the
-                    // same preset still sits in this slot.
-                    applied = canApply && idx < cur.userPresets.size() && cur.userPresets[idx].valid &&
-                              cur.userPresets[idx].name == slotName &&
-                              configMgr_->Mutable().ApplyUserPreset(idx);
-                    if (applied) {
+                    if (configMgr_->Mutable().ApplyUserPreset(idx)) {
                         configMgr_->Save();
                         cfgForTray = configMgr_->Get();
+                        applied = true;
                     }
                 }
                 if (applied) {
@@ -1918,7 +1901,7 @@ private:
             openConfigFile = reinterpret_cast<INT_PTR>(result) > 32;
         }
         if (cmd == CMD_OPEN_CONFIG && !openConfigFile) {
-            MessageBoxW(settingsUI_.Handle(), fc::i18n::Tr(L"Could not open config.json"),
+            ShowFluentMessageBox(settingsUI_.Handle(), fc::i18n::Tr(L"Could not open config.json"),
                         L"FluidCursor", MB_OK | MB_ICONWARNING);
         }
     }
@@ -2197,6 +2180,7 @@ private:
         }
         backdropSampler.SetExcludedWindows(renderer.GetOverlayWindows());
         size_t lastExcludedOverlayCount = renderer.GetOverlayWindows().size();
+        HWND lastExcludedOverlayHwnd0 = renderer.GetOverlayWindows().empty() ? nullptr : renderer.GetOverlayWindows()[0];
         cursorGuard.SetMagInitProvider([&backdropSampler]() {
             return backdropSampler.EnsureMagInitialized();
         });
@@ -2428,32 +2412,36 @@ private:
                 activeCfg.disabledProcesses,
                 preferHardware);
 
-            // Build custom hardware cursors lazily when a higher-band shell surface
-            // (Alt+Tab / Task View / Start on non-UIAccess) blocks our overlay even
-            // though the user did not enable full-time hardware cursor mode.
-            if (guard.shellBandOccluded && !cursorGuard.HasCustomHardwareCursors() &&
-                tickMs >= hwFallbackRetryAtMs) {
+            // Build or refresh custom hardware cursors lazily when a higher-band shell surface
+            // (Alt+Tab / Task View / Start / Win11 Desktop right-click XAML context menu)
+            // blocks our overlay even though the user did not enable full-time hardware cursor mode.
+            if (guard.shellBandOccluded && tickMs >= hwFallbackRetryAtMs) {
                 const float fallbackScale = inRemoteSession
                     ? activeCfg.remoteCursorScale
                     : renderer.GetDpiScaleAt(curPt);
-                std::array<HCURSOR, CursorGuard::kSlotCount> newCursors{};
-                std::array<POINT, CursorGuard::kSlotCount> newHotspots{};
-                if (renderer.BuildCustomHardwareCursors(activeCfg, fallbackScale, newCursors, newHotspots, nullptr, nullptr, capsKeyOn)) {
-                    cursorGuard.SetCustomHardwareCursors(newCursors, newHotspots);
-                    builtHwKey = MakeHardwareCursorKey(activeCfg, fallbackScale, capsKeyOn);
-                    hasBuiltHwKey = true;
-                    guard = cursorGuard.Update(
-                        effectiveEnabled,
-                        wantHideCursors,
-                        activeCfg.pauseInFullscreen,
-                        desktopAccessible,
-                        curPt,
-                        renderer.GetOverlayWindows(),
-                        activeCfg.disabledProcesses,
-                        preferHardware);
-                } else {
-                    // Avoid re-baking all 16 hardware cursors every frame under GDI pressure.
-                    hwFallbackRetryAtMs = tickMs + 1000;
+                const HardwareCursorVisualKey desiredFallbackKey =
+                    MakeHardwareCursorKey(activeCfg, fallbackScale, capsKeyOn);
+                if (!cursorGuard.HasCustomHardwareCursors() || !hasBuiltHwKey ||
+                    desiredFallbackKey != builtHwKey) {
+                    std::array<HCURSOR, CursorGuard::kSlotCount> newCursors{};
+                    std::array<POINT, CursorGuard::kSlotCount> newHotspots{};
+                    if (renderer.BuildCustomHardwareCursors(activeCfg, fallbackScale, newCursors, newHotspots, nullptr, nullptr, capsKeyOn)) {
+                        cursorGuard.SetCustomHardwareCursors(newCursors, newHotspots);
+                        builtHwKey = desiredFallbackKey;
+                        hasBuiltHwKey = true;
+                        guard = cursorGuard.Update(
+                            effectiveEnabled,
+                            wantHideCursors,
+                            activeCfg.pauseInFullscreen,
+                            desktopAccessible,
+                            curPt,
+                            renderer.GetOverlayWindows(),
+                            activeCfg.disabledProcesses,
+                            preferHardware);
+                    } else {
+                        // Avoid re-baking all 16 hardware cursors every frame under GDI pressure.
+                        hwFallbackRetryAtMs = tickMs + 1000;
+                    }
                 }
             }
             // Report the cursor actually installed, including fallback when creation failed.
@@ -2624,7 +2612,7 @@ private:
             if (wantBackdropInvert && showCursorShape && cursorVisibleOpacity) {
                 backdropSampler.UpdateHint(
                     curPt,
-                    effectiveExcludeFromCapture,
+                    renderer.IsCaptureExclusionActive(),
                     !frameSnap.isIdle);
                 backdropSnap = backdropSampler.GetSnapshot();
             }
@@ -2642,9 +2630,12 @@ private:
                     frameCfg.breathingEffect = false;
                 }
                 bool submitted = renderer.RenderFrame(frameSnap, frameCfg, showCursorShape, true, mustSubmit, backdropSnap.get());
-                if (renderer.GetOverlayWindows().size() != lastExcludedOverlayCount) {
-                    lastExcludedOverlayCount = renderer.GetOverlayWindows().size();
-                    backdropSampler.SetExcludedWindows(renderer.GetOverlayWindows());
+                const auto& curOverlays = renderer.GetOverlayWindows();
+                HWND curHwnd0 = curOverlays.empty() ? nullptr : curOverlays[0];
+                if (curOverlays.size() != lastExcludedOverlayCount || curHwnd0 != lastExcludedOverlayHwnd0) {
+                    lastExcludedOverlayCount = curOverlays.size();
+                    lastExcludedOverlayHwnd0 = curHwnd0;
+                    backdropSampler.SetExcludedWindows(curOverlays);
                 }
                 if (submitted) {
                     needFinalStaticFrame = false;

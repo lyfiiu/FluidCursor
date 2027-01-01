@@ -1,6 +1,9 @@
 #include "d3d_renderer.h"
 
+#include <d3d11.h>
+#include <dcomp.h>
 #include <dwmapi.h>
+#include <dxgi.h>
 #include <shellapi.h>
 #include <shellscalingapi.h>
 #include <wincodec.h>
@@ -11,11 +14,52 @@
 #include <cstring>
 #include <utility>
 
+#ifndef WDA_EXCLUDEFROMCAPTURE
+#define WDA_EXCLUDEFROMCAPTURE 0x00000011
+#endif
+#ifndef WS_EX_NOREDIRECTIONBITMAP
+#define WS_EX_NOREDIRECTIONBITMAP 0x00200000L
+#endif
+
 using Microsoft::WRL::ComPtr;
 
 namespace fc {
 
+struct D3DRenderer::DCompState {
+    struct Slot {
+        ComPtr<IDCompositionTarget> target;
+        ComPtr<IDCompositionVisual> visual;
+        ComPtr<IDCompositionSurface> surface;
+        int surfW = 0;
+        int surfH = 0;
+        int curW = 0;
+        int curH = 0;
+        bool surfaceInitialized = false;
+        bool hasContent = false;
+    };
+
+    HMODULE hD3D11 = nullptr;
+    HMODULE hDComp = nullptr;
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> ctx;
+    ComPtr<IDCompositionDevice> dcompDevice;
+    std::vector<Slot> slots;
+};
+
 namespace {
+
+bool VerifyWindowCaptureExclusion(HWND hwnd, bool wantExclude) {
+    if (!hwnd || !IsWindow(hwnd)) return false;
+    const DWORD desired = wantExclude ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE;
+    if (!SetWindowDisplayAffinity(hwnd, desired)) {
+        return false;
+    }
+    DWORD actual = WDA_NONE;
+    if (!GetWindowDisplayAffinity(hwnd, &actual)) {
+        return !wantExclude;
+    }
+    return actual == desired;
+}
 
 constexpr wchar_t kOverlayClassName[] = L"FluidCursorOverlayClass";
 constexpr DWORD kZbidUIAccess = 2;
@@ -530,7 +574,9 @@ HWND D3DRenderer::CreateSingleOverlayWindow() {
     }
 
     // Standard UpdateLayeredWindow style (NO WS_EX_NOREDIRECTIONBITMAP, NO SetLayeredWindowAttributes!)
-    const DWORD exStyle = WS_EX_LAYERED |
+    // except in Win10 DirectComposition capture-exclusion mode where WDA_EXCLUDEFROMCAPTURE requires
+    // WS_EX_NOREDIRECTIONBITMAP without WS_EX_LAYERED (#89).
+    const DWORD exStyle = (dcompMode_ ? WS_EX_NOREDIRECTIONBITMAP : WS_EX_LAYERED) |
                           WS_EX_TRANSPARENT |
                           WS_EX_TOPMOST |
                           WS_EX_TOOLWINDOW |
@@ -571,10 +617,188 @@ HWND D3DRenderer::CreateSingleOverlayWindow() {
         initX, initY, 1, 1,
         SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
 
-    // Note (#89): Do NOT call SetWindowDisplayAffinity before the first UpdateLayeredWindow;
-    // SubmitTransparentOneByOne immediately binds WDA_EXCLUDEFROMCAPTURE after ULW_ALPHA creates
-    // the layered surface.
+    if (dcompMode_ && excludeFromCapture_) {
+        VerifyWindowCaptureExclusion(hwnd, true);
+    }
+    // Note (#89): In ULW_ALPHA mode, do NOT call SetWindowDisplayAffinity before the first
+    // UpdateLayeredWindow; SubmitTransparentOneByOne/SetCaptureExclusion binds WDA_EXCLUDEFROMCAPTURE
+    // after ULW_ALPHA creates the layered surface.
     return hwnd;
+}
+
+bool D3DRenderer::BindDCompSlot(size_t windowIdx, HWND hwnd) {
+    if (!dcomp_ || !dcomp_->dcompDevice || !hwnd || !IsWindow(hwnd)) return false;
+    if (dcomp_->slots.size() <= windowIdx) {
+        dcomp_->slots.resize(windowIdx + 1);
+    }
+    auto& slot = dcomp_->slots[windowIdx];
+    slot.surface.Reset();
+    slot.visual.Reset();
+    slot.target.Reset();
+    slot.surfW = slot.surfH = slot.curW = slot.curH = 0;
+    slot.surfaceInitialized = false;
+    slot.hasContent = false;
+
+    HRESULT hr = dcomp_->dcompDevice->CreateTargetForHwnd(hwnd, TRUE, &slot.target);
+    if (FAILED(hr) || !slot.target) return false;
+    hr = dcomp_->dcompDevice->CreateVisual(&slot.visual);
+    if (FAILED(hr) || !slot.visual) {
+        slot.target.Reset();
+        return false;
+    }
+    hr = slot.target->SetRoot(slot.visual.Get());
+    if (FAILED(hr)) {
+        slot.visual.Reset();
+        slot.target.Reset();
+        return false;
+    }
+    return true;
+}
+
+void D3DRenderer::ReleaseDCompState() {
+    if (!dcomp_) return;
+    dcomp_->slots.clear();
+    dcomp_->dcompDevice.Reset();
+    dcomp_->ctx.Reset();
+    dcomp_->device.Reset();
+    if (dcomp_->hDComp) {
+        FreeLibrary(dcomp_->hDComp);
+        dcomp_->hDComp = nullptr;
+    }
+    if (dcomp_->hD3D11) {
+        FreeLibrary(dcomp_->hD3D11);
+        dcomp_->hD3D11 = nullptr;
+    }
+    dcomp_.reset();
+}
+
+bool D3DRenderer::EnableDCompCaptureExclusionMode() {
+    if (dcompMode_) return true;
+    if (dcompInitFailed_ || !hInstance_) return false;
+
+    auto state = std::make_unique<DCompState>();
+    state->hD3D11 = LoadLibraryW(L"d3d11.dll");
+    state->hDComp = LoadLibraryW(L"dcomp.dll");
+    if (!state->hD3D11 || !state->hDComp) {
+        if (state->hDComp) FreeLibrary(state->hDComp);
+        if (state->hD3D11) FreeLibrary(state->hD3D11);
+        dcompInitFailed_ = true;
+        return false;
+    }
+
+    using D3D11CreateDeviceFn = HRESULT(WINAPI*)(
+        IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE, UINT,
+        const D3D_FEATURE_LEVEL*, UINT, UINT,
+        ID3D11Device**, D3D_FEATURE_LEVEL*, ID3D11DeviceContext**);
+    using DCompositionCreateDeviceFn = HRESULT(WINAPI*)(IDXGIDevice*, REFIID, void**);
+
+    auto createD3D11 = reinterpret_cast<D3D11CreateDeviceFn>(
+        GetProcAddress(state->hD3D11, "D3D11CreateDevice"));
+    auto createDComp = reinterpret_cast<DCompositionCreateDeviceFn>(
+        GetProcAddress(state->hDComp, "DCompositionCreateDevice"));
+    if (!createD3D11 || !createDComp) {
+        FreeLibrary(state->hDComp);
+        FreeLibrary(state->hD3D11);
+        dcompInitFailed_ = true;
+        return false;
+    }
+
+    static constexpr D3D_FEATURE_LEVEL kLevels[] = {
+        D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0,
+        D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0
+    };
+    const UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+    HRESULT hr = createD3D11(
+        nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags,
+        kLevels, static_cast<UINT>(std::size(kLevels)), D3D11_SDK_VERSION,
+        &state->device, nullptr, &state->ctx);
+    if (FAILED(hr) || !state->device || !state->ctx) {
+        state->device.Reset();
+        state->ctx.Reset();
+        hr = createD3D11(
+            nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags,
+            kLevels, static_cast<UINT>(std::size(kLevels)), D3D11_SDK_VERSION,
+            &state->device, nullptr, &state->ctx);
+    }
+    ComPtr<IDXGIDevice> dxgiDev;
+    if (SUCCEEDED(hr) && state->device) {
+        hr = state->device.As(&dxgiDev);
+    }
+    if (SUCCEEDED(hr) && dxgiDev) {
+        hr = createDComp(
+            dxgiDev.Get(), __uuidof(IDCompositionDevice),
+            reinterpret_cast<void**>(state->dcompDevice.GetAddressOf()));
+    }
+    if (FAILED(hr) || !state->dcompDevice) {
+        state->dcompDevice.Reset();
+        state->ctx.Reset();
+        state->device.Reset();
+        FreeLibrary(state->hDComp);
+        FreeLibrary(state->hD3D11);
+        dcompInitFailed_ = true;
+        return false;
+    }
+
+    // Destroy existing ULW_ALPHA overlay HWNDs and recreate as WS_EX_NOREDIRECTIONBITMAP.
+    for (HWND hwnd : overlayHwnds_) {
+        if (hwnd && IsWindow(hwnd)) {
+            RemovePropW(hwnd, L"NonRudeHWND");
+            DestroyWindow(hwnd);
+        }
+    }
+    overlayHwnds_.clear();
+    overlayHasContent_.clear();
+    overlayCommittedBlank_.clear();
+    overlayWindowShown_.clear();
+    lastSubmittedTiles_.clear();
+    staticCache_.valid = false;
+
+    dcomp_ = std::move(state);
+    dcompMode_ = true;
+
+    if (!EnsureOverlayWindowCount(1) || overlayHwnds_.empty() ||
+        !VerifyWindowCaptureExclusion(overlayHwnds_[0], true)) {
+        dcompInitFailed_ = true;
+        DisableDCompCaptureExclusionMode(true);
+        return false;
+    }
+
+    if (overlaySuspended_) {
+        ShowWindow(overlayHwnds_[0], SW_HIDE);
+        overlayWindowShown_[0] = false;
+    }
+    captureExclusionActive_ = true;
+    staticCache_.valid = false;
+    return true;
+}
+
+void D3DRenderer::DisableDCompCaptureExclusionMode(bool recreateLayeredWindow) {
+    if (!dcompMode_ && !dcomp_) return;
+
+    for (HWND hwnd : overlayHwnds_) {
+        if (hwnd && IsWindow(hwnd)) {
+            RemovePropW(hwnd, L"NonRudeHWND");
+            DestroyWindow(hwnd);
+        }
+    }
+    overlayHwnds_.clear();
+    overlayHasContent_.clear();
+    overlayCommittedBlank_.clear();
+    overlayWindowShown_.clear();
+    lastSubmittedTiles_.clear();
+    staticCache_.valid = false;
+
+    ReleaseDCompState();
+    dcompMode_ = false;
+    captureExclusionActive_ = false;
+
+    if (recreateLayeredWindow && hInstance_ && memDC_) {
+        EnsureOverlayWindowCount(1);
+        if (overlaySuspended_ && !overlayHwnds_.empty() && IsWindow(overlayHwnds_[0])) {
+            ShowWindow(overlayHwnds_[0], SW_HIDE);
+            overlayWindowShown_[0] = false;
+        }
+    }
 }
 
 bool D3DRenderer::EnsureOverlayWindowCount(size_t count) {
@@ -584,11 +808,17 @@ bool D3DRenderer::EnsureOverlayWindowCount(size_t count) {
         if (!hwnd) {
             return !overlayHwnds_.empty();
         }
+        const size_t idx = overlayHwnds_.size();
+        if (dcompMode_ && !BindDCompSlot(idx, hwnd)) {
+            RemovePropW(hwnd, L"NonRudeHWND");
+            DestroyWindow(hwnd);
+            return !overlayHwnds_.empty();
+        }
         overlayHwnds_.push_back(hwnd);
         overlayHasContent_.push_back(false);
         overlayCommittedBlank_.push_back(false);
         overlayWindowShown_.push_back(true);
-        SubmitTransparentOneByOne(overlayHwnds_.size() - 1);
+        SubmitTransparentOneByOne(idx);
     }
     return overlayHwnds_.size() >= clamped;
 }
@@ -603,6 +833,8 @@ bool D3DRenderer::InitializeOverlayWindow(HINSTANCE hInstance, bool excludeFromC
 
     hInstance_ = hInstance;
     excludeFromCapture_ = excludeFromCapture;
+    captureExclusionActive_ = false;
+    dcompInitFailed_ = false;
 
     screenDC_ = GetDC(nullptr);
     memDC_ = CreateCompatibleDC(screenDC_);
@@ -615,32 +847,103 @@ bool D3DRenderer::InitializeOverlayWindow(HINSTANCE hInstance, bool excludeFromC
         DestroyOverlayWindow();
         return false;
     }
-    return true;
+    if (excludeFromCapture_) {
+        SetCaptureExclusion(true);
+    }
+    return !overlayHwnds_.empty();
 }
 
 bool D3DRenderer::SetCaptureExclusion(bool excludeFromCapture) {
-#ifndef WDA_EXCLUDEFROMCAPTURE
-#define WDA_EXCLUDEFROMCAPTURE 0x00000011
-#endif
     const DWORD desiredAff = excludeFromCapture ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE;
     const bool stateChanged = (excludeFromCapture != excludeFromCapture_);
     excludeFromCapture_ = excludeFromCapture;
 
+    if (!excludeFromCapture_) {
+        dcompInitFailed_ = false;
+        const bool wasDComp = dcompMode_;
+        const bool wasActive = captureExclusionActive_;
+        if (dcompMode_) {
+            DisableDCompCaptureExclusionMode(true);
+        }
+        bool anyCleared = false;
+        for (size_t i = 0; i < overlayHwnds_.size(); ++i) {
+            HWND hwnd = overlayHwnds_[i];
+            if (!hwnd || !IsWindow(hwnd)) continue;
+            if (i < overlayWindowShown_.size() && !overlayWindowShown_[i]) continue;
+            DWORD curAff = WDA_NONE;
+            if (!GetWindowDisplayAffinity(hwnd, &curAff) || curAff != WDA_NONE) {
+                if (SetWindowDisplayAffinity(hwnd, WDA_NONE) != FALSE) {
+                    anyCleared = true;
+                }
+            }
+        }
+        captureExclusionActive_ = false;
+        if (stateChanged || wasDComp || wasActive || anyCleared) {
+            staticCache_.valid = false;
+            return true;
+        }
+        return false;
+    }
+
+    // excludeFromCapture_ == true
+    if (dcompMode_) {
+        bool allVerified = !overlayHwnds_.empty();
+        bool anyApplied = false;
+        for (size_t i = 0; i < overlayHwnds_.size(); ++i) {
+            HWND hwnd = overlayHwnds_[i];
+            if (!hwnd || !IsWindow(hwnd)) continue;
+            if (i < overlayWindowShown_.size() && !overlayWindowShown_[i]) continue;
+            DWORD curAff = WDA_NONE;
+            if (!GetWindowDisplayAffinity(hwnd, &curAff) || curAff != desiredAff) {
+                if (VerifyWindowCaptureExclusion(hwnd, true)) {
+                    anyApplied = true;
+                } else {
+                    allVerified = false;
+                }
+            }
+        }
+        captureExclusionActive_ = allVerified;
+        if (stateChanged || anyApplied) {
+            staticCache_.valid = false;
+            return true;
+        }
+        return false;
+    }
+
+    // ULW_ALPHA fast path (succeeds natively on Windows 11; fails with ERROR_NOT_ENOUGH_MEMORY on Win10).
+    bool anyVisible = false;
+    bool allVerified = true;
     bool anyApplied = false;
-    for (size_t i = 0; i < overlayHwnds_.size(); ++i) {
-        HWND hwnd = overlayHwnds_[i];
-        if (!hwnd || !IsWindow(hwnd)) continue;
-        // Avoid calling SetWindowDisplayAffinity on hidden secondary tiles (Win11 DWM ghosting);
-        // CommitLayeredWindow applies the current affinity unconditionally whenever a tile is shown.
-        if (i < overlayWindowShown_.size() && !overlayWindowShown_[i]) continue;
-        DWORD curAff = WDA_NONE;
-        const bool gotAff = (GetWindowDisplayAffinity(hwnd, &curAff) != FALSE);
-        if (stateChanged || !gotAff || curAff != desiredAff) {
-            if (SetWindowDisplayAffinity(hwnd, desiredAff) != FALSE) {
-                anyApplied = true;
+    if (forceDCompForTest_) {
+        allVerified = false;
+        anyVisible = !overlayHwnds_.empty();
+    } else {
+        for (size_t i = 0; i < overlayHwnds_.size(); ++i) {
+            HWND hwnd = overlayHwnds_[i];
+            if (!hwnd || !IsWindow(hwnd)) continue;
+            if (i < overlayWindowShown_.size() && !overlayWindowShown_[i]) continue;
+            anyVisible = true;
+            DWORD curAff = WDA_NONE;
+            const bool gotAff = (GetWindowDisplayAffinity(hwnd, &curAff) != FALSE);
+            if (stateChanged || !gotAff || curAff != desiredAff) {
+                if (VerifyWindowCaptureExclusion(hwnd, true)) {
+                    anyApplied = true;
+                } else {
+                    allVerified = false;
+                }
+            } else if (curAff != desiredAff) {
+                allVerified = false;
             }
         }
     }
+
+    if (anyVisible && !allVerified && !dcompInitFailed_) {
+        if (EnableDCompCaptureExclusionMode()) {
+            return true;
+        }
+    }
+
+    captureExclusionActive_ = anyVisible && allVerified;
     if (stateChanged || anyApplied) {
         staticCache_.valid = false;
         return true;
@@ -680,14 +983,22 @@ void D3DRenderer::SetOverlaySuspended(bool suspended) {
 #define WDA_EXCLUDEFROMCAPTURE 0x00000011
 #endif
             if (excludeFromCapture_) {
-                // Re-apply unconditionally after SW_HIDE -> SW_SHOWNOACTIVATE so Win10 DWM
-                // re-binds WDA_EXCLUDEFROMCAPTURE to the restored layered window surface.
-                SetWindowDisplayAffinity(hwnd0, WDA_EXCLUDEFROMCAPTURE);
+                if (dcompMode_) {
+                    captureExclusionActive_ = VerifyWindowCaptureExclusion(hwnd0, true);
+                } else {
+                    const bool ok = !forceDCompForTest_ && VerifyWindowCaptureExclusion(hwnd0, true);
+                    if (!ok && !dcompInitFailed_) {
+                        EnableDCompCaptureExclusionMode();
+                    } else {
+                        captureExclusionActive_ = ok;
+                    }
+                }
             } else {
                 DWORD curAff = WDA_NONE;
                 if (GetWindowDisplayAffinity(hwnd0, &curAff) && curAff != WDA_NONE) {
                     SetWindowDisplayAffinity(hwnd0, WDA_NONE);
                 }
+                captureExclusionActive_ = false;
             }
         }
         staticCache_.valid = false;
@@ -776,6 +1087,25 @@ bool D3DRenderer::EnsureDibCapacity(int reqW, int reqH) {
 
 void D3DRenderer::TrimIdleMemory() {
     gpu_.Trim();
+    if (dcompMode_ && dcomp_ && dcomp_->dcompDevice) {
+        bool anyChanged = false;
+        for (size_t i = 0; i < dcomp_->slots.size(); ++i) {
+            auto& slot = dcomp_->slots[i];
+            if (slot.surface && (slot.surfW > kBaseDibSide || slot.surfH > kBaseDibSide)) {
+                if (i >= overlayHasContent_.size() || !overlayHasContent_[i]) {
+                    if (slot.visual) slot.visual->SetContent(nullptr);
+                    slot.surface.Reset();
+                    slot.surfW = slot.surfH = slot.curW = slot.curH = 0;
+                    slot.surfaceInitialized = false;
+                    slot.hasContent = false;
+                    anyChanged = true;
+                }
+            }
+        }
+        if (anyChanged) {
+            dcomp_->dcompDevice->Commit();
+        }
+    }
     if (dibBitmap_ && (dibW_ > kBaseDibSide || dibH_ > kBaseDibSide)) {
         ReleaseDib();
         EnsureDibCapacity(kBaseDibSide, kBaseDibSide);
@@ -783,7 +1113,116 @@ void D3DRenderer::TrimIdleMemory() {
     SetProcessWorkingSetSizeEx(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1), 0);
 }
 
+bool D3DRenderer::CommitDCompWindow(size_t windowIdx, POINT ptDst, SIZE sz, bool moveOnly) {
+    if (!dcompMode_ || !dcomp_ || !dcomp_->dcompDevice || !dcomp_->ctx || !dibBits_) return false;
+    if (windowIdx >= overlayHwnds_.size()) return false;
+    HWND hwnd = overlayHwnds_[windowIdx];
+    if (!hwnd || !IsWindow(hwnd)) return false;
+
+    if (windowIdx >= dcomp_->slots.size() || !dcomp_->slots[windowIdx].visual) {
+        if (!BindDCompSlot(windowIdx, hwnd)) return false;
+    }
+    auto& slot = dcomp_->slots[windowIdx];
+
+    const bool wasHidden = (windowIdx < overlayWindowShown_.size() && !overlayWindowShown_[windowIdx]);
+    if (wasHidden) {
+        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        SetWindowPos(hwnd, HWND_TOPMOST, ptDst.x, ptDst.y, sz.cx, sz.cy,
+                     SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
+        overlayWindowShown_[windowIdx] = true;
+        if (excludeFromCapture_) {
+            VerifyWindowCaptureExclusion(hwnd, true);
+        }
+        moveOnly = false;
+    }
+
+    if (moveOnly && slot.surface && slot.hasContent && slot.curW == sz.cx && slot.curH == sz.cy) {
+        SetWindowPos(hwnd, HWND_TOPMOST, ptDst.x, ptDst.y, sz.cx, sz.cy,
+                     SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSIZE);
+        return true;
+    }
+
+    if (!slot.surface || slot.surfW < sz.cx || slot.surfH < sz.cy) {
+        int wantW = std::min(kMaxDibSide, AlignUp64(std::max<int>(sz.cx, kBaseDibSide)));
+        int wantH = std::min(kMaxDibSide, AlignUp64(std::max<int>(sz.cy, kBaseDibSide)));
+        if (static_cast<int64_t>(wantW) * static_cast<int64_t>(wantH) > kMaxDibPixels) {
+            wantW = std::max<int>(sz.cx, 1);
+            wantH = std::max<int>(sz.cy, 1);
+        }
+        slot.surface.Reset();
+        slot.surfW = slot.surfH = 0;
+        slot.surfaceInitialized = false;
+        HRESULT hr = dcomp_->dcompDevice->CreateSurface(
+            static_cast<UINT>(wantW),
+            static_cast<UINT>(wantH),
+            DXGI_FORMAT_B8G8R8A8_UNORM,
+            DXGI_ALPHA_MODE_PREMULTIPLIED,
+            &slot.surface);
+        if (FAILED(hr) || !slot.surface) {
+            if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
+                dcompInitFailed_ = true;
+                DisableDCompCaptureExclusionMode(true);
+            }
+            return false;
+        }
+        slot.surfW = wantW;
+        slot.surfH = wantH;
+    }
+
+    RECT updateRect{ 0, 0, sz.cx, sz.cy };
+    ComPtr<ID3D11Texture2D> surfaceTex;
+    POINT drawOffset{ 0, 0 };
+    // DirectComposition requires the very first BeginDraw on a newly created IDCompositionSurface
+    // to specify nullptr (full surface rect); subsequent updates may pass the exact dirty sub-rect.
+    HRESULT hr = slot.surface->BeginDraw(
+        slot.surfaceInitialized ? &updateRect : nullptr,
+        __uuidof(ID3D11Texture2D),
+        reinterpret_cast<void**>(surfaceTex.GetAddressOf()),
+        &drawOffset);
+    if (FAILED(hr) || !surfaceTex) {
+        if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
+            dcompInitFailed_ = true;
+            DisableDCompCaptureExclusionMode(true);
+        }
+        return false;
+    }
+
+    D3D11_BOX dstBox{};
+    dstBox.left   = static_cast<UINT>(drawOffset.x);
+    dstBox.top    = static_cast<UINT>(drawOffset.y);
+    dstBox.front  = 0;
+    dstBox.right  = static_cast<UINT>(drawOffset.x + sz.cx);
+    dstBox.bottom = static_cast<UINT>(drawOffset.y + sz.cy);
+    dstBox.back   = 1;
+    dcomp_->ctx->UpdateSubresource(
+        surfaceTex.Get(), 0, &dstBox,
+        dibBits_, static_cast<UINT>(dibW_ * 4), 0);
+    surfaceTex.Reset();
+    slot.surface->EndDraw();
+    slot.surfaceInitialized = true;
+
+    slot.visual->SetContent(slot.surface.Get());
+    slot.curW = sz.cx;
+    slot.curH = sz.cy;
+    slot.hasContent = true;
+
+    SetWindowPos(hwnd, HWND_TOPMOST, ptDst.x, ptDst.y, sz.cx, sz.cy,
+                 SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    hr = dcomp_->dcompDevice->Commit();
+    if (FAILED(hr)) {
+        if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
+            dcompInitFailed_ = true;
+            DisableDCompCaptureExclusionMode(true);
+        }
+        return false;
+    }
+    return true;
+}
+
 bool D3DRenderer::CommitLayeredWindow(size_t windowIdx, POINT ptDst, SIZE sz, bool moveOnly) {
+    if (dcompMode_) {
+        return CommitDCompWindow(windowIdx, ptDst, sz, moveOnly);
+    }
     if (windowIdx >= overlayHwnds_.size()) return false;
     HWND hwnd = overlayHwnds_[windowIdx];
     if (!hwnd || !IsWindow(hwnd) || !memDC_) return false;
@@ -849,6 +1288,34 @@ void D3DRenderer::SubmitTransparentOneByOne(size_t windowIdx) {
     if (windowIdx >= overlayHwnds_.size()) return;
     HWND hwnd = overlayHwnds_[windowIdx];
     if (!hwnd || !IsWindow(hwnd) || !memDC_ || !dibBits_) return;
+
+    if (dcompMode_) {
+        if (dcomp_ && windowIdx < dcomp_->slots.size()) {
+            auto& slot = dcomp_->slots[windowIdx];
+            if (slot.visual) {
+                slot.visual->SetContent(nullptr);
+            }
+            slot.hasContent = false;
+            slot.curW = slot.curH = 0;
+            if (dcomp_->dcompDevice) {
+                dcomp_->dcompDevice->Commit();
+            }
+        }
+        const int bx = monitors_.empty() ? 0 : monitors_[0].bounds.left;
+        const int by = monitors_.empty() ? 0 : monitors_[0].bounds.top;
+        SetWindowPos(hwnd, HWND_TOPMOST, bx, by, 1, 1, SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        if (windowIdx > 0 && windowIdx < overlayWindowShown_.size() && overlayWindowShown_[windowIdx]) {
+            ShowWindow(hwnd, SW_HIDE);
+            overlayWindowShown_[windowIdx] = false;
+        }
+        overlayHasContent_[windowIdx] = false;
+        overlayCommittedBlank_[windowIdx] = true;
+        if (windowIdx == 0) {
+            staticCache_.valid = false;
+        }
+        return;
+    }
+
     dibBits_[0] = dibBits_[1] = dibBits_[2] = dibBits_[3] = 0;
 
     POINT ptDst{
@@ -889,6 +1356,10 @@ void D3DRenderer::SubmitAllTransparent() {
 }
 
 void D3DRenderer::DestroyOverlayWindow() {
+    ReleaseDCompState();
+    dcompMode_ = false;
+    captureExclusionActive_ = false;
+    dcompInitFailed_ = false;
     ReleaseDib();
     if (memDC_) {
         DeleteDC(memDC_);
@@ -998,7 +1469,8 @@ std::vector<RECT> D3DRenderer::ComputeDisjointOverlayTiles(
     if (showArrow || cfg.breathingEffect) {
         const float breathPad = cfg.breathingEffect ? (12.0f * dpi) : 0.0f;
         const float glowPad = std::max(0.0f, glowWidth - 1.0f) * 6.5f * dpi;
-        const float maxCursorR = cursorSize * 1.55f + 10.0f * dpi + breathPad + glowPad + 2.0f;
+        const float shadowPad = std::max(0.0f, std::clamp(cfg.shadowBlur, 0.40f, 2.50f) - 1.0f) * 5.0f * dpi;
+        const float maxCursorR = cursorSize * 1.55f + 10.0f * dpi + breathPad + glowPad + shadowPad + 2.0f;
         addBox(snap.headX - maxCursorR, snap.headY - maxCursorR,
                snap.headX + maxCursorR, snap.headY + maxCursorR);
         if (cfg.cursorStyle == CursorStyle::CustomSkin &&
@@ -1342,6 +1814,8 @@ bool D3DRenderer::RenderFrame(
             staticCache_.arrowOpacity == cfg.arrowOpacity &&
             staticCache_.glowStrength == cfg.glowStrength &&
             staticCache_.glowWidth == cfg.glowWidth &&
+            staticCache_.shadowOpacity == cfg.shadowOpacity &&
+            staticCache_.shadowBlur == cfg.shadowBlur &&
             staticCache_.dpiScale == snap.dpiScale &&
             staticCache_.clickScale == snap.clickScale &&
             staticCache_.arrowAngle == snap.arrowAngle &&
@@ -1352,7 +1826,8 @@ bool D3DRenderer::RenderFrame(
             staticCache_.customColorHex == cfg.customColorHex &&
             staticCache_.customAccentHex == cfg.customAccentHex &&
             staticCache_.customGlowColor2Hex == cfg.customGlowColor2Hex &&
-            staticCache_.customTrailHex == cfg.customTrailHex) {
+            staticCache_.customTrailHex == cfg.customTrailHex &&
+            staticCache_.customShadowHex == cfg.customShadowHex) {
             POINT ptDst{ x0, y0 };
             SIZE sz{ w, h };
             if (CommitLayeredWindow(0, ptDst, sz, true)) {
@@ -1400,6 +1875,8 @@ bool D3DRenderer::RenderFrame(
             staticCache_.arrowOpacity = cfg.arrowOpacity;
             staticCache_.glowStrength = cfg.glowStrength;
             staticCache_.glowWidth = cfg.glowWidth;
+            staticCache_.shadowOpacity = cfg.shadowOpacity;
+            staticCache_.shadowBlur = cfg.shadowBlur;
             staticCache_.dpiScale = snap.dpiScale;
             staticCache_.clickScale = snap.clickScale;
             staticCache_.arrowAngle = snap.arrowAngle;
@@ -1411,6 +1888,7 @@ bool D3DRenderer::RenderFrame(
             staticCache_.customAccentHex = cfg.customAccentHex;
             staticCache_.customGlowColor2Hex = cfg.customGlowColor2Hex;
             staticCache_.customTrailHex = cfg.customTrailHex;
+            staticCache_.customShadowHex = cfg.customShadowHex;
         } else {
             staticCache_.valid = false;
         }

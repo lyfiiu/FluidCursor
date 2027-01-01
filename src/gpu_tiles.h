@@ -18,9 +18,10 @@ struct alignas(16) TileFrame {
     ColorRGBA fill, rim, shadow, core, edge;
     Float4 slash, animation;
     ColorRGBA glow2;
+    Float4 shadowParams; // x = shadowBlur [0.4..2.5], y = prevCursorStyle (-1 or 0..8)
     Float4 nodes[MotionEngine::kMaxShaderTrailPoints];
 };
-static_assert(sizeof(TileFrame) == (18 + 128) * 16);
+static_assert(sizeof(TileFrame) == (19 + 128) * 16);
 
 struct TileWork {
     uint32_t x, y, first, end;

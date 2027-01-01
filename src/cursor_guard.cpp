@@ -278,7 +278,378 @@ struct PanFeatures {
     bool inverted = false;
     uint64_t inverseKey = 0;
     uint64_t normalKey = 0;
+    CursorShape oleBadgeHint = CursorShape::Count;
 };
+
+// Size- and OS-invariant structural detector for Windows OLE / ComCtl32 drag-and-drop
+// Copy ('[+]' box) and Alias ('[↗]' shortcut box) cursors (ole32.dll #3/#4/#6/#7,
+// comctl32.dll #104) across every DPI scaling factor and Win10/Win11 bitmap variant (#99).
+// Operates on raw un-resampled cursor pixels (0=transparent, 1=dark, 2=light) so scaling
+// never shifts thin 1px badge borders or '+' arms across fixed 8x8 sampling cells.
+CursorShape DetectOleDragBadge(const DWORD* pixels, int stride, int left, int top, int cw, int ch) {
+    const int aspect = (ch > 0) ? (100 * cw / ch) : 0;
+    if (cw < 8 || ch < 12 || aspect < 48 || aspect > 82) return CursorShape::Count;
+
+    auto at = [&](int rx, int ry) -> DWORD {
+        if (rx < 0 || ry < 0 || rx >= cw || ry >= ch) return 0;
+        return pixels[(top + ry) * stride + (left + rx)];
+    };
+
+    // 1. Verify top-left arrow tip exists and upper-right quadrant is clean transparent space.
+    bool hasTopLeftTip = false;
+    for (int y = 0; y < std::min(4, ch); ++y) {
+        for (int x = 0; x < std::min(4, cw); ++x) {
+            if (at(x, y) != 0) { hasTopLeftTip = true; break; }
+        }
+        if (hasTopLeftTip) break;
+    }
+    if (!hasTopLeftTip) return CursorShape::Count;
+
+    int topRightInk = 0;
+    for (int y = 0; y < std::max(1, ch / 4); ++y) {
+        for (int x = (cw * 2) / 3; x < cw; ++x) {
+            if (at(x, y) != 0) ++topRightInk;
+        }
+    }
+    if (topRightInk > 1) return CursorShape::Count;
+
+    // 2. Locate the bottom-right solid dark-framed square badge [bx0..bx1] x [by0..by1].
+    //    Supports both crisp Win10/classic square frames (ole32 #6/#7) and rounded-corner +
+    //    1px drop-shadow frames (Win11 ole32 #3/#4) at every scaling size 16..128px.
+    const int minSide = std::max(5, (cw * 24) / 100);
+    const int maxSide = std::min(cw - 1, (cw * 82) / 100);
+    int bestBx0 = -1, bestBy0 = -1, bestBx1 = -1, bestBy1 = -1;
+    int bestArea = 0;
+
+    if (maxSide >= minSide) {
+        const int xMinStart = std::max(1, cw / 5);
+        const int yMinStart = std::max(4, ch / 2 - 2);
+        const int edgeSlack = std::max(2, ch / 12);
+        for (int by1 = ch - 1; by1 >= std::max(yMinStart + minSide - 1, ch - 1 - edgeSlack); --by1) {
+            for (int bx1 = cw - 1; bx1 >= std::max(xMinStart + minSide - 1, cw - 1 - edgeSlack); --bx1) {
+                for (int bh = minSide; bh <= maxSide && by1 - bh + 1 >= yMinStart; ++bh) {
+                    const int by0 = by1 - bh + 1;
+                    const int sqTol = std::max(2, bh / 5);
+                    for (int bw = std::max(minSide, bh - sqTol); bw <= std::min(maxSide, bh + sqTol); ++bw) {
+                        const int bx0 = bx1 - bw + 1;
+                        if (bx0 < xMinStart) continue;
+
+                        // Verify all 4 borders of the square badge frame are dark ink.
+                        // Allow 1 missing corner pixel on rounded Win11 badges (bw >= 6)
+                        // or up to 2 on large interpolated bitmaps (bw >= 20).
+                        int topDark = 0, botDark = 0, leftDark = 0, rightDark = 0;
+                        for (int x = bx0; x <= bx1; ++x) {
+                            if (at(x, by0) == 1) ++topDark;
+                            if (at(x, by1) == 1) ++botDark;
+                        }
+                        for (int y = by0; y <= by1; ++y) {
+                            if (at(bx0, y) == 1) ++leftDark;
+                            if (at(bx1, y) == 1) ++rightDark;
+                        }
+                        const int allowW = (bw >= 12) ? 2 : (bw >= 6 ? 1 : 0);
+                        const int allowH = (bh >= 12) ? 2 : (bh >= 6 ? 1 : 0);
+                        if (topDark < bw - allowW || botDark < bw - allowW ||
+                            leftDark < bh - allowH || rightDark < bh - allowH) {
+                            continue;
+                        }
+
+                        // Require genuine opaque badge interior (rejects dashed/transparent rectangles like ole2/ole5).
+                        const int ix0 = bx0 + 1, iy0 = by0 + 1;
+                        const int ix1 = bx1 - 1, iy1 = by1 - 1;
+                        const int iw = ix1 - ix0 + 1;
+                        const int ih = iy1 - iy0 + 1;
+                        if (iw < 3 || ih < 3) continue;
+
+                        int inDark = 0, inLight = 0, inTrans = 0;
+                        for (int y = iy0; y <= iy1; ++y) {
+                            for (int x = ix0; x <= ix1; ++x) {
+                                const DWORD p = at(x, y);
+                                if (p == 1) ++inDark;
+                                else if (p == 2) ++inLight;
+                                else ++inTrans;
+                            }
+                        }
+                        const int inTotal = iw * ih;
+                        if (inTrans > inTotal / 8) continue;
+                        if (inDark < 2 || inLight < 3) continue;
+                        if (inDark > (inTotal * 80) / 100) continue;
+
+                        const int area = bw * bh;
+                        if (area > bestArea) {
+                            bestArea = area;
+                            bestBx0 = bx0; bestBy0 = by0; bestBx1 = bx1; bestBy1 = by1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (bestArea > 0) {
+        // 3. Inspect the badge interior [ix0..ix1] x [iy0..iy1] to separate '[+]' (Copy) from '[↗]' (Alias).
+        // Trim any multi-pixel scaled outer frame borders so 2x/3x/4x DPI thick frames never pollute interior checks.
+        int ix0 = bestBx0 + 1, iy0 = bestBy0 + 1;
+        int ix1 = bestBx1 - 1, iy1 = bestBy1 - 1;
+        auto rowMostlyDark = [&](int y) {
+            int d = 0, n = ix1 - ix0 + 1;
+            for (int x = ix0; x <= ix1; ++x) if (at(x, y) == 1) ++d;
+            return d * 4 >= n * 3;
+        };
+        auto colMostlyDark = [&](int x) {
+            int d = 0, n = iy1 - iy0 + 1;
+            for (int y = iy0; y <= iy1; ++y) if (at(x, y) == 1) ++d;
+            return d * 4 >= n * 3;
+        };
+        while (iy1 - iy0 >= 4 && rowMostlyDark(iy0)) ++iy0;
+        while (iy1 - iy0 >= 4 && rowMostlyDark(iy1)) --iy1;
+        while (ix1 - ix0 >= 4 && colMostlyDark(ix0)) ++ix0;
+        while (ix1 - ix0 >= 4 && colMostlyDark(ix1)) --ix1;
+
+        const int iw = ix1 - ix0 + 1;
+        const int ih = iy1 - iy0 + 1;
+        if (iw < 3 || ih < 3) return CursorShape::Count;
+
+        // Trim transparent/light outer margin inside the badge to isolate the dark glyph bounding box [gx0..gx1] x [gy0..gy1].
+        // Ignore the 4 corner bevel pixels of rounded badge frames (e.g. Win11 ole32 #3/#4 scaled to 37..94px,
+        // where rounded frame corners intrude 1-2px into the interior's 4 corners without belonging to the glyph).
+        const int cornerSkip = (iw >= 6 && ih >= 6) ? (iw >= 14 ? 2 : 1) : 0;
+        auto isInteriorGlyphDark = [&](int rx, int ry) -> bool {
+            if (at(ix0 + rx, iy0 + ry) != 1) return false;
+            if (cornerSkip > 0) {
+                const bool nearL = (rx < cornerSkip);
+                const bool nearR = (rx >= iw - cornerSkip);
+                const bool nearT = (ry < cornerSkip);
+                const bool nearB = (ry >= ih - cornerSkip);
+                if ((nearL || nearR) && (nearT || nearB)) return false;
+            }
+            return true;
+        };
+        int gx0 = iw, gy0 = ih, gx1 = -1, gy1 = -1;
+        int darkCount = 0;
+        for (int ry = 0; ry < ih; ++ry) {
+            for (int rx = 0; rx < iw; ++rx) {
+                if (isInteriorGlyphDark(rx, ry)) {
+                    ++darkCount;
+                    gx0 = std::min(gx0, rx); gx1 = std::max(gx1, rx);
+                    gy0 = std::min(gy0, ry); gy1 = std::max(gy1, ry);
+                }
+            }
+        }
+        if (darkCount < 2 || gx1 < gx0 || gy1 < gy0) return CursorShape::Count;
+
+        const int gw = gx1 - gx0 + 1;
+        const int gh = gy1 - gy0 + 1;
+
+        // Find the peak horizontal bar row and peak vertical bar column inside the glyph bbox.
+        int bestRow = 0, maxRowDark = 0;
+        for (int y = 0; y < gh; ++y) {
+            int d = 0;
+            for (int x = 0; x < gw; ++x) if (isInteriorGlyphDark(gx0 + x, gy0 + y)) ++d;
+            if (d > maxRowDark) { maxRowDark = d; bestRow = y; }
+        }
+        int bestCol = 0, maxColDark = 0;
+        for (int x = 0; x < gw; ++x) {
+            int d = 0;
+            for (int y = 0; y < gh; ++y) if (isInteriorGlyphDark(gx0 + x, gy0 + y)) ++d;
+            if (d > maxColDark) { maxColDark = d; bestCol = x; }
+        }
+
+        // Compute weighted center of all rows matching >= 60% of maxRowDark (handles 2px-thick bars cleanly).
+        int hBarMin = gh, hBarMax = -1;
+        for (int y = 0; y < gh; ++y) {
+            int d = 0;
+            for (int x = 0; x < gw; ++x) if (isInteriorGlyphDark(gx0 + x, gy0 + y)) ++d;
+            if (d * 5 >= maxRowDark * 3) { hBarMin = std::min(hBarMin, y); hBarMax = std::max(hBarMax, y); }
+        }
+        int vBarMin = gw, vBarMax = -1;
+        for (int x = 0; x < gw; ++x) {
+            int d = 0;
+            for (int y = 0; y < gh; ++y) if (isInteriorGlyphDark(gx0 + x, gy0 + y)) ++d;
+            if (d * 5 >= maxColDark * 3) { vBarMin = std::min(vBarMin, x); vBarMax = std::max(vBarMax, x); }
+        }
+
+        // Verify all 4 corners of the glyph bbox are LIGHT (non-dark) — '+' has empty corners,
+        // whereas '↗' (shortcut arrow) has dark ink at the top-right corner (and often bottom-left).
+        const bool gTL = !isInteriorGlyphDark(gx0, gy0);
+        const bool gTR = !isInteriorGlyphDark(gx1, gy0);
+        const bool gBL = !isInteriorGlyphDark(gx0, gy1);
+        const bool gBR = !isInteriorGlyphDark(gx1, gy1);
+
+        // Count dark pixels strictly outside the cross bands [vBarMin..vBarMax] U [hBarMin..hBarMax].
+        int offCrossDark = 0;
+        for (int y = 0; y < gh; ++y) {
+            const bool inH = (y >= hBarMin && y <= hBarMax);
+            for (int x = 0; x < gw; ++x) {
+                const bool inV = (x >= vBarMin && x <= vBarMax);
+                if (!inH && !inV && isInteriorGlyphDark(gx0 + x, gy0 + y)) ++offCrossDark;
+            }
+        }
+
+        // Compute horizontal center-of-mass of dark ink in the top half vs bottom half of the glyph
+        // plus top-row width vs peak-row width.
+        //   '+' (Copy):  narrow top stem widening into a wider horizontal bar (topRowDark < maxRowDark)
+        //                with zero diagonal top-right->bottom-left skew (topMeanX - botMeanX <= 0.12*gw).
+        //   '↗' (Alias): arrowhead mass concentrated toward top-right and shaft toward bottom-left
+        //                (topMeanX > botMeanX), often with widest dark row at the top.
+        int topRowDark = 0;
+        for (int x = 0; x < gw; ++x) if (isInteriorGlyphDark(gx0 + x, gy0)) ++topRowDark;
+
+        const int splitY = gh / 2;
+        double topSumX = 0.0, botSumX = 0.0;
+        int topN = 0, botN = 0;
+        for (int y = 0; y < gh; ++y) {
+            for (int x = 0; x < gw; ++x) {
+                if (!isInteriorGlyphDark(gx0 + x, gy0 + y)) continue;
+                if (y < splitY) { topSumX += x; ++topN; }
+                else if (y >= gh - splitY) { botSumX += x; ++botN; }
+            }
+        }
+        const double topMeanX = (topN > 0) ? (topSumX / topN) : (0.5 * (gw - 1));
+        const double botMeanX = (botN > 0) ? (botSumX / botN) : (0.5 * (gw - 1));
+        const double diagSkew = (gw > 0) ? ((topMeanX - botMeanX) / static_cast<double>(gw)) : 0.0;
+
+        const bool barCenteredH = (hBarMin > 0 && hBarMax < gh - 1) || (gh <= 3 && bestRow == gh / 2);
+        const bool barCenteredV = (vBarMin > 0 && vBarMax < gw - 1) || (gw <= 3 && bestCol == gw / 2);
+        const bool strongArms = (maxRowDark * 4 >= gw * 3) && (maxColDark * 4 >= gh * 3) &&
+                                (gw >= 3 && gh >= 3) &&
+                                (hBarMax - hBarMin + 1 <= std::max(2, (gh + 1) / 2)) &&
+                                (vBarMax - vBarMin + 1 <= std::max(2, (gw + 1) / 2));
+
+        // Strict full-cross match OR resampled small-badge '+' match (narrow top stem widening
+        // into a wider horizontal cross bar with near-zero diagonal top-right->bottom-left skew).
+        // Unlike '↗' (Alias), whose widest arrowhead sits at the top-right (topRowDark ~= maxRowDark
+        // and diagSkew > +0.15), a resampled '+' always widens below its top row (topRowDark < maxRowDark)
+        // and has symmetric top/bottom horizontal centers (diagSkew <= 0.12).
+        const bool strictCross =
+            gTL && gTR && gBL && gBR && barCenteredH && barCenteredV && strongArms &&
+            offCrossDark <= std::max(1, darkCount / 8);
+        const bool resampledPlus =
+            gw >= 3 && gh >= 3 &&
+            topRowDark < maxRowDark &&
+            maxRowDark * 4 >= gw * 3 &&
+            maxColDark * 2 >= gh &&
+            diagSkew <= 0.12 &&
+            diagSkew >= -0.25 &&
+            offCrossDark <= std::max(2, darkCount / 4);
+
+        if (strictCross || resampledPlus) {
+            return CursorShape::Copy;
+        }
+
+        // Alias / shortcut arrow inside the square badge (ole32 #4/#7):
+        // Evaluate quadrants inside the glyph's own bounding box [gx0..gx1] x [gy0..gy1]
+        // plus positive top-right -> bottom-left diagonal skew.
+        int gqTL = 0, gqTR = 0, gqBL = 0, gqBR = 0;
+        for (int y = 0; y < gh; ++y) {
+            for (int x = 0; x < gw; ++x) {
+                if (at(ix0 + gx0 + x, iy0 + gy0 + y) != 1) continue;
+                const bool rightHalf = (2 * x >= gw);
+                const bool bottomHalf = (2 * y >= gh);
+                if (!bottomHalf && !rightHalf) ++gqTL;
+                else if (!bottomHalf && rightHalf) ++gqTR;
+                else if (bottomHalf && !rightHalf) ++gqBL;
+                else ++gqBR;
+            }
+        }
+        if (darkCount >= 3 && (diagSkew > 0.10 || !gTR || gqTR > gqTL || gqTR > gqBR)) {
+            return CursorShape::Alias;
+        }
+        return CursorShape::Count;
+    }
+
+    // 4. Fallback for unboxed floating '+' drag-copy cursors (e.g. comctl32.dll #104 at arbitrary DPI sizes):
+    //    Find the connected dark component anchored at the bottom-right corner and verify it is
+    //    disconnected from the arrow body and forms a clean pure-dark '+' cross.
+    int seedX = -1, seedY = -1;
+    for (int y = ch - 1; y >= ch / 2 && seedX < 0; --y) {
+        for (int x = cw - 1; x >= cw / 2; --x) {
+            if (at(x, y) == 1) { seedX = x; seedY = y; break; }
+        }
+    }
+    if (seedX >= 0) {
+        std::vector<uint8_t> vis(static_cast<size_t>(cw) * static_cast<size_t>(ch), 0u);
+        std::vector<int> q;
+        q.reserve(64);
+        vis[static_cast<size_t>(seedY) * cw + seedX] = 1u;
+        q.push_back(seedY * cw + seedX);
+        int gx0 = seedX, gy0 = seedY, gx1 = seedX, gy1 = seedY;
+        int darkCount = 0;
+        bool touchesLight = false;
+        for (size_t qi = 0; qi < q.size(); ++qi) {
+            const int cur = q[qi];
+            const int cx = cur % cw;
+            const int cy = cur / cw;
+            ++darkCount;
+            gx0 = std::min(gx0, cx); gx1 = std::max(gx1, cx);
+            gy0 = std::min(gy0, cy); gy1 = std::max(gy1, cy);
+            static constexpr int kDx[8] = { -1, 0, 1, -1, 1, -1, 0, 1 };
+            static constexpr int kDy[8] = { -1, -1, -1, 0, 0, 1, 1, 1 };
+            for (int k = 0; k < 8; ++k) {
+                const int nx = cx + kDx[k];
+                const int ny = cy + kDy[k];
+                if (nx < 0 || ny < 0 || nx >= cw || ny >= ch) continue;
+                const DWORD np = at(nx, ny);
+                if (np == 2) { touchesLight = true; continue; }
+                if (np == 1) {
+                    const size_t idx = static_cast<size_t>(ny) * cw + nx;
+                    if (!vis[idx]) {
+                        vis[idx] = 1u;
+                        q.push_back(ny * cw + nx);
+                    }
+                }
+            }
+        }
+        const int gw = gx1 - gx0 + 1;
+        const int gh = gy1 - gy0 + 1;
+        if (!touchesLight && darkCount >= 5 &&
+            gx0 >= cw / 2 && gy0 >= (ch * 3) / 5 &&
+            gw >= 3 && gh >= 3 && std::abs(gw - gh) <= std::max(2, gw / 4)) {
+            int maxRowDark = 0, maxColDark = 0;
+            for (int y = 0; y < gh; ++y) {
+                int d = 0;
+                for (int x = 0; x < gw; ++x) if (vis[static_cast<size_t>(gy0 + y) * cw + (gx0 + x)]) ++d;
+                maxRowDark = std::max(maxRowDark, d);
+            }
+            for (int x = 0; x < gw; ++x) {
+                int d = 0;
+                for (int y = 0; y < gh; ++y) if (vis[static_cast<size_t>(gy0 + y) * cw + (gx0 + x)]) ++d;
+                maxColDark = std::max(maxColDark, d);
+            }
+            int hBarMin = gh, hBarMax = -1, vBarMin = gw, vBarMax = -1;
+            for (int y = 0; y < gh; ++y) {
+                int d = 0;
+                for (int x = 0; x < gw; ++x) if (vis[static_cast<size_t>(gy0 + y) * cw + (gx0 + x)]) ++d;
+                if (d * 4 >= maxRowDark * 3) { hBarMin = std::min(hBarMin, y); hBarMax = std::max(hBarMax, y); }
+            }
+            for (int x = 0; x < gw; ++x) {
+                int d = 0;
+                for (int y = 0; y < gh; ++y) if (vis[static_cast<size_t>(gy0 + y) * cw + (gx0 + x)]) ++d;
+                if (d * 4 >= maxColDark * 3) { vBarMin = std::min(vBarMin, x); vBarMax = std::max(vBarMax, x); }
+            }
+            int offCrossDark = 0;
+            for (int y = 0; y < gh; ++y) {
+                const bool inH = (y >= hBarMin && y <= hBarMax);
+                for (int x = 0; x < gw; ++x) {
+                    const bool inV = (x >= vBarMin && x <= vBarMax);
+                    if (!inH && !inV && vis[static_cast<size_t>(gy0 + y) * cw + (gx0 + x)]) ++offCrossDark;
+                }
+            }
+            const bool cornersEmpty =
+                !vis[static_cast<size_t>(gy0) * cw + gx0] &&
+                !vis[static_cast<size_t>(gy0) * cw + gx1] &&
+                !vis[static_cast<size_t>(gy1) * cw + gx0] &&
+                !vis[static_cast<size_t>(gy1) * cw + gx1];
+            if (cornersEmpty && offCrossDark == 0 &&
+                maxRowDark == gw && maxColDark == gh &&
+                hBarMin > 0 && hBarMax < gh - 1 &&
+                vBarMin > 0 && vBarMax < gw - 1) {
+                return CursorShape::Copy;
+            }
+        }
+    }
+
+    return CursorShape::Count;
+}
 
 uint64_t TransposeCells(uint64_t cells) {
     uint64_t t = 0;
@@ -378,6 +749,50 @@ PanFeatures ReadPanFeatures(HCURSOR cursor) {
                     if (cLight[i] >= 3) out.light |= 1ULL << i;
                 }
                 out.aspect = 100 * cw / ch;
+                if (!pureInverse) {
+                    if (scaled && out.aspect >= 48 && out.aspect <= 82 && width <= 128 && height <= 128) {
+                        // Color OLE drag cursors (e.g. ole32 #3/#4) at >32px can lose thin 1px
+                        // badge borders or distort the 5x5 '+' interior when downsampled to 32x32;
+                        // run structural detection at native dimensions first.
+                        BITMAPINFO nbi{};
+                        nbi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+                        nbi.bmiHeader.biWidth = width;
+                        nbi.bmiHeader.biHeight = -2 * height;
+                        nbi.bmiHeader.biPlanes = 1;
+                        nbi.bmiHeader.biBitCount = 32;
+                        void* nbits = nullptr;
+                        HBITMAP nbmp = CreateDIBSection(dc, &nbi, DIB_RGB_COLORS, &nbits, nullptr, 0);
+                        if (nbmp && nbits) {
+                            HGDIOBJ nold = SelectObject(dc, nbmp);
+                            auto* npx = static_cast<DWORD*>(nbits);
+                            std::fill_n(npx, width * height, 0u);
+                            std::fill_n(npx + width * height, width * height, 0xffffffu);
+                            if (DrawIconEx(dc, 0, 0, cursor, width, height, 0, nullptr, DI_NORMAL) &&
+                                DrawIconEx(dc, 0, height, cursor, width, height, 0, nullptr, DI_NORMAL) && GdiFlush()) {
+                                int nl = width, nt = height, nr = -1, nb = -1;
+                                for (int i = 0; i < width * height; ++i) {
+                                    const int bk = lum(npx[i]);
+                                    const int wh = lum(npx[i + width * height]);
+                                    const int tr = wh - bk;
+                                    if (tr > 127 || tr < 0) { npx[i] = 0; continue; }
+                                    npx[i] = (bk + wh >= 255) ? 2 : 1;
+                                    nl = std::min(nl, i % width);
+                                    nr = std::max(nr, i % width);
+                                    nt = std::min(nt, i / width);
+                                    nb = std::max(nb, i / width);
+                                }
+                                if (nr >= nl && nb >= nt) {
+                                    out.oleBadgeHint = DetectOleDragBadge(npx, width, nl, nt, nr - nl + 1, nb - nt + 1);
+                                }
+                            }
+                            SelectObject(dc, nold);
+                            DeleteObject(nbmp);
+                        }
+                    }
+                    if (out.oleBadgeHint == CursorShape::Count) {
+                        out.oleBadgeHint = DetectOleDragBadge(pixels, w, left, top, cw, ch);
+                    }
+                }
                 if (pureInverse) {
                     // Exact fingerprint of the normalized 16x16 inverse mask.
                     // Independent of resource IDs and transparent padding.
@@ -556,6 +971,7 @@ CursorShape MatchPanCursor(HCURSOR cursor) {
         if (f.normalKey == key) return CursorShape::Count;
     const auto exact = MatchKnownNormalCursor(f);
     if (exact != CursorShape::Count) return exact;
+    if (f.oleBadgeHint != CursorShape::Count) return f.oleBadgeHint;
     if (!f.aspect || !f.silhouette || !f.dark) return CursorShape::Count;
 
     // Recognize outlined spreadsheet Cell '+' cursors (including slimmer web cursors such as
@@ -840,7 +1256,8 @@ bool IsNonOccludingTooltip(HWND hwnd) {
     wchar_t cls[64]{};
     if (GetClassNameW(hwnd, cls, 64) <= 0) return false;
     return EqualsIgnoreCase(cls, L"tooltips_class32") ||
-           EqualsIgnoreCase(cls, L"SysShadow");
+           EqualsIgnoreCase(cls, L"SysShadow") ||
+           EqualsIgnoreCase(cls, L"SysDragImage");
 }
 
 // Some screenshot / media apps hide the pointer with SetCursor(blank) instead of
@@ -1653,8 +2070,10 @@ bool CursorGuard::IsPointOccludedAboveOverlays(
         bool bandAboveShell = false;
         if (!IsStrictlyUnliftableWindow(w, w, selfOverlayBand_, &bandAboveShell)) {
             // Same-band topmost popup (clicked Taskbar, TaskListThumbnailWnd, SearchHost,
-            // WeChat IME, Tray Overflow, context menus): lift our overlay synchronously above it!
+            // WeChat IME, Tray Overflow, Desktop / Explorer XAML & classic context menus):
+            // lift our overlay synchronously above it!
             wchar_t popupCls[64]{};
+            std::wstring popupExe;
             const bool isShellPopup =
                 thumbnail ||
                 (GetClassNameW(w, popupCls, 64) > 0 &&
@@ -1668,7 +2087,13 @@ bool CursorGuard::IsPointOccludedAboveOverlays(
                   EqualsIgnoreCase(popupCls, L"NotifyIconOverflowWindow") ||
                   EqualsIgnoreCase(popupCls, L"Xaml_WindowedPopupClass") ||
                   EqualsIgnoreCase(popupCls, L"XamlExplorerHostIslandWindow") ||
-                  EqualsIgnoreCase(popupCls, L"TopLevelWindowForOverflowXamlIsland")));
+                  EqualsIgnoreCase(popupCls, L"TopLevelWindowForOverflowXamlIsland") ||
+                  EqualsIgnoreCase(popupCls, L"PopupHost") ||
+                  EqualsIgnoreCase(popupCls, L"Microsoft.UI.Content.PopupWindowSiteBridge") ||
+                  EqualsIgnoreCase(popupCls, L"Windows.UI.Composition.DesktopWindowContentBridge") ||
+                  EqualsIgnoreCase(popupCls, L"Shell_TrayWnd") ||
+                  EqualsIgnoreCase(popupCls, L"Shell_SecondaryTrayWnd"))) ||
+                (QueryProcessBaseName(w, popupExe) && IsShellHostProcessName(popupExe));
             const int maxLiftAttempts = (selfOverlayBand_ == kZbidUIAccess)
                 ? (isShellPopup ? 12 : 4)
                 : (isShellPopup ? 8 : 3);
@@ -1692,6 +2117,14 @@ bool CursorGuard::IsPointOccludedAboveOverlays(
             }
             if (liftAttemptsForHwnd_ <= maxLiftAttempts && (nowMs - lastLiftAttemptMs_ < liftCooldownMs)) {
                 return false;
+            }
+            // If an Explorer / Shell popup (e.g. Win11 Desktop right-click XAML context menu or
+            // classic #32768 menu) still sits above our overlay after exhausting topmost lifts,
+            // classify it as shell-band occlusion so FluidCursor keeps its custom hardware pointer
+            // instead of reverting to the native Windows system arrow.
+            if (isShellPopup) {
+                bandAboveShell = true;
+                outShellBandOccluded = true;
             }
         } else {
             outHardOccluded = true;
@@ -1795,10 +2228,13 @@ CursorGuardState CursorGuard::Update(
     // Strictly higher-band shell UI (e.g. Alt+Tab / Task View / Start on a non-UIAccess
     // install) cannot be covered by our layered overlay, but DWM draws the hardware
     // cursor above every band. Keep our custom cursor visible there without exposing
-    // the native arrow.
+    // the native arrow. Also fall back when an Explorer/Shell context menu stubbornly
+    // remains above even a UIAccess overlay after exhausting lift attempts.
     if (ShouldFallbackToHardwareCursor(cursorInfoOk, wantHideSystemCursors,
                                        hasCustomHardwareCursors_, shellBandOccluded,
-                                       systemSuppressed, selfUIAccess_)) {
+                                       systemSuppressed, selfUIAccess_) ||
+        (cursorInfoOk && !systemSuppressed && wantHideSystemCursors &&
+         hasCustomHardwareCursors_ && occludedState_ && shellBandOccluded)) {
         RestoreGrabCursor();
         ApplySlotMode(HardwareSlotMode::CustomHardware);
         result.shellBandOccluded = true;

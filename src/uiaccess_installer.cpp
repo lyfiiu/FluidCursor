@@ -1,6 +1,7 @@
 #include "localization.h"
 #include "uiaccess_installer.h"
 #include "cursor_guard.h"
+#include "fluent_menu.h"
 #include "tray_ui.h"
 
 #include <cwctype>
@@ -657,7 +658,7 @@ int UIAccessInstaller::RunElevatedInstall(const std::wstring& sourceExePath, DWO
 
     if (!PathsEqualInsensitive(srcExe, targetExe)) {
         if (!SeedInstallConfig(srcCfg, targetCfg)) {
-            MessageBoxW(nullptr, fc::i18n::Tr(L"Could not initialize config.json in the installation folder. Check file and folder permissions. Existing settings have not been overwritten."),
+            ShowFluentMessageBox(nullptr, fc::i18n::Tr(L"Could not initialize config.json in the installation folder. Check file and folder permissions. Existing settings have not been overwritten."),
                         fc::i18n::Tr(L"FluidCursor system UI overlay installation failed"), MB_OK | MB_ICONERROR);
             return 4;
         }
@@ -672,7 +673,7 @@ int UIAccessInstaller::RunElevatedInstall(const std::wstring& sourceExePath, DWO
             Sleep(250);
         }
         if (!copied) {
-            MessageBoxW(nullptr, fc::i18n::Tr(L"Could not copy FluidCursor.exe to Program Files\\FluidCursor. Close the running instance and retry."),
+            ShowFluentMessageBox(nullptr, fc::i18n::Tr(L"Could not copy FluidCursor.exe to Program Files\\FluidCursor. Close the running instance and retry."),
                         fc::i18n::Tr(L"FluidCursor system UI overlay installation failed"), MB_OK | MB_ICONERROR);
             return 1;
         }
@@ -693,7 +694,7 @@ int UIAccessInstaller::RunElevatedInstall(const std::wstring& sourceExePath, DWO
     }
 
     if (!ConfigureUIAccessInPlace(targetExe)) {
-        MessageBoxW(nullptr, fc::i18n::Tr(L"Could not create or use the local self-signed certificate. Check whether PowerShell is disabled by policy."),
+        ShowFluentMessageBox(nullptr, fc::i18n::Tr(L"Could not create or use the local self-signed certificate. Check whether PowerShell is disabled by policy."),
                     fc::i18n::Tr(L"FluidCursor system UI overlay installation failed"), MB_OK | MB_ICONERROR);
         return 3;
     }
@@ -736,7 +737,7 @@ int UIAccessInstaller::RunElevatedDisableInPlace(const std::wstring& targetExePa
     }
 
     if (!DisableUIAccessInPlace(targetExe)) {
-        MessageBoxW(nullptr, fc::i18n::Tr(L"Could not write the UIAccess manifest. Check whether antivirus blocked writing to Program Files."),
+        ShowFluentMessageBox(nullptr, fc::i18n::Tr(L"Could not write the UIAccess manifest. Check whether antivirus blocked writing to Program Files."),
                     fc::i18n::Tr(L"Disable system UI overlay"), MB_OK | MB_ICONERROR);
         return 2;
     }
@@ -779,7 +780,7 @@ int UIAccessInstaller::RunElevatedUninstall(DWORD callerPid) {
     }
 
     CursorGuard::EmergencyRestoreSystemCursors();
-    MessageBoxW(nullptr,
+    ShowFluentMessageBox(nullptr,
                 fc::i18n::Tr(L"The system UI overlay in Program Files and its locally trusted certificate have been removed."),
                 fc::i18n::Tr(L"FluidCursor uninstall complete"), MB_OK | MB_ICONINFORMATION);
     return 0;

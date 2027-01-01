@@ -109,6 +109,7 @@ void MotionEngine::Reset(float x, float y, double nowSec, float dpiScale, Cursor
     shakeScaleVel_ = 0.0f;
     prevShape_ = shape;
     currShape_ = shape;
+    hasCurrStyle_ = false;
     shapeBlendRaw_ = 1.0f;
     clickScale_ = 1.0f;
     clickScaleVel_ = 0.0f;
@@ -489,6 +490,7 @@ void MotionEngine::StepInto(
         snap.clickY = 0.0f;
         snap.prevShape = 0;
         snap.currShape = 0;
+        snap.prevCursorStyle = -1;
         snap.shapeBlend = 1.0f;
         snap.curveSpin = 0.0f;
         snap.masterOpacity = 1.0f;
@@ -787,14 +789,37 @@ void MotionEngine::StepInto(
         }
     }
 
-    // 5. Cross-shape smooth SDF morph state machine
-    if (targetShape != currShape_) {
-        if (targetShape == prevShape_ && shapeBlendRaw_ < 1.0f) {
+    // 5. Cross-shape & cross-style smooth SDF morph state machine
+    // Handles both cursor shape transitions (Arrow <-> Hand <-> IBeam) AND pointer style
+    // transitions (e.g. toggling CapsLock 'A' pointer <-> normal pointer style) with identical
+    // silky 145ms liquid morphing and seamless mid-transition reversal!
+    if (!hasCurrStyle_) {
+        prevStyle_ = cfg.cursorStyle;
+        currStyle_ = cfg.cursorStyle;
+        hasCurrStyle_ = true;
+    }
+    const bool shapeChanged = (targetShape != currShape_);
+    const bool styleCanMorph =
+        (cfg.cursorStyle != CursorStyle::Native) &&
+        (cfg.cursorStyle != CursorStyle::CustomSkin) &&
+        (currStyle_ != CursorStyle::Native) &&
+        (currStyle_ != CursorStyle::CustomSkin);
+    const bool styleChanged = (cfg.cursorStyle != currStyle_) && styleCanMorph;
+    if (cfg.cursorStyle != currStyle_ && !styleCanMorph) {
+        prevStyle_ = cfg.cursorStyle;
+        currStyle_ = cfg.cursorStyle;
+    }
+
+    if (shapeChanged || styleChanged) {
+        if (targetShape == prevShape_ && cfg.cursorStyle == prevStyle_ && shapeBlendRaw_ < 1.0f) {
             std::swap(prevShape_, currShape_);
+            std::swap(prevStyle_, currStyle_);
             shapeBlendRaw_ = 1.0f - shapeBlendRaw_;
         } else {
             prevShape_ = currShape_;
             currShape_ = targetShape;
+            prevStyle_ = currStyle_;
+            currStyle_ = cfg.cursorStyle;
             shapeBlendRaw_ = 0.0f;
         }
     }
@@ -804,6 +829,7 @@ void MotionEngine::StepInto(
         if (shapeBlendRaw_ >= 0.999f) {
             shapeBlendRaw_ = 1.0f;
             prevShape_ = currShape_;
+            prevStyle_ = currStyle_;
         }
     }
 
@@ -907,8 +933,9 @@ void MotionEngine::StepInto(
 
     // 10. Compute tight AABB + trail-only AABB + Oriented Bounding Box (OBB)
     const float glowW = std::clamp(cfg.glowWidth, 0.30f, 3.00f);
+    const float shadowBlurW = std::clamp(cfg.shadowBlur, 0.40f, 2.50f);
     const float breathExtraDip = cfg.breathingEffect ? 12.0f : 0.0f;
-    const float glowCursorExtraDip = std::max(0.0f, glowW - 1.0f) * 8.0f;
+    const float glowCursorExtraDip = std::max(0.0f, glowW - 1.0f) * 8.0f + std::max(0.0f, shadowBlurW - 1.0f) * 6.0f;
     const float cursorPad = (cfg.arrowSize * 1.75f * std::max(1.0f, shakeScale_) + cfg.trailWidth + 20.0f + breathExtraDip + glowCursorExtraDip) * dpiScale;
     float minX = headX_ - cursorPad;
     float minY = headY_ - cursorPad;
@@ -1037,6 +1064,9 @@ void MotionEngine::StepInto(
     snap.clickY = clickPulseY_;
     snap.prevShape = std::to_underlying(prevShape_);
     snap.currShape = std::to_underlying(currShape_);
+    snap.prevCursorStyle = (shapeBlendRaw_ < 1.0f && prevStyle_ != currStyle_)
+        ? static_cast<int>(prevStyle_)
+        : -1;
     snap.shapeBlend = shapeEased;
     snap.curveSpin = (cfg.enableMorph && useSpinAnim)
         ? std::clamp(latchedSpin_ * std::sin(morph_ * kPi) + recoverySpinPulse_ * 0.5f, -1.0f, 1.0f)

@@ -45,10 +45,11 @@ struct MotionSnapshot {
     float clickX = 0.0f;
     float clickY = 0.0f;
 
-    // Cross-shape smooth SDF transition & CW/CCW directional recovery spin
+    // Cross-shape & cross-style (e.g. CapsLock A <-> pointer) smooth SDF transition
     int prevShape = 0;            // CursorShape integer ID
     int currShape = 0;            // CursorShape integer ID
-    float shapeBlend = 1.0f;      // Eased blend factor [0..1]: 0 = prevShape, 1 = currShape
+    int prevCursorStyle = -1;     // Previous CursorStyle ID during style morph (-1 = same as cfg.cursorStyle)
+    float shapeBlend = 1.0f;      // Eased blend factor [0..1]: 0 = prevShape/prevStyle, 1 = currShape/currStyle
     float curveSpin = 0.0f;       // Signed CW(+)/CCW(-) flourish during bloom recovery [-1..1]
     float masterOpacity = 1.0f;   // Smooth auto-hide fade factor [0..1]
 
@@ -217,9 +218,12 @@ private:
     float shakeScale_ = 1.0f;
     float shakeScaleVel_ = 0.0f;
 
-    // Cross-shape smooth morph state
+    // Cross-shape & cross-style smooth morph state (covers both shape switches & CapsLock 'A' transitions)
     CursorShape prevShape_ = CursorShape::Arrow;
     CursorShape currShape_ = CursorShape::Arrow;
+    CursorStyle prevStyle_ = CursorStyle::Skydive;
+    CursorStyle currStyle_ = CursorStyle::Skydive;
+    bool hasCurrStyle_ = false;
     float shapeBlendRaw_ = 1.0f;
 
     bool buttonDown_ = false;

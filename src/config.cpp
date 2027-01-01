@@ -527,8 +527,11 @@ AppConfig MakePresetTemplate(ThemePreset p) {
     t.shakeMaxScale = 2.6f;
     t.arrowOpacity = 0.94f;
     t.glowWidth = 1.0f;
+    t.shadowOpacity = 0.30f;
+    t.shadowBlur = 1.0f;
     t.morphFullSpeed = 1050.0f;
     t.customGlowColor2Hex = "";
+    t.customShadowHex = "";
     switch (p) {
     case ThemePreset::Mist:
         t.cursorStyle       = CursorStyle::Skydive;
@@ -688,6 +691,8 @@ void CopyAppearance(Target& dst, const Source& src, bool includeSkin) {
     dst.arrowOpacity = src.arrowOpacity;
     dst.glowStrength = src.glowStrength;
     dst.glowWidth = src.glowWidth;
+    dst.shadowOpacity = src.shadowOpacity;
+    dst.shadowBlur = src.shadowBlur;
     dst.trailWidth = src.trailWidth;
     dst.trailDurationMs = src.trailDurationMs;
     dst.trailOpacity = src.trailOpacity;
@@ -700,6 +705,7 @@ void CopyAppearance(Target& dst, const Source& src, bool includeSkin) {
     dst.customAccentHex = src.customAccentHex;
     dst.customGlowColor2Hex = src.customGlowColor2Hex;
     dst.customTrailHex = src.customTrailHex;
+    dst.customShadowHex = src.customShadowHex;
     if (!includeSkin) return;
     dst.customSkinPath = src.customSkinPath;
     dst.customSkinOffsetX = src.customSkinOffsetX;
@@ -728,6 +734,8 @@ bool MatchesPresetTemplate(const AppConfig& cfg, ThemePreset p) {
            NearF(cfg.arrowOpacity, ref.arrowOpacity) &&
            NearF(cfg.glowStrength, ref.glowStrength) &&
            NearF(cfg.glowWidth, ref.glowWidth) &&
+           NearF(cfg.shadowOpacity, ref.shadowOpacity) &&
+           NearF(cfg.shadowBlur, ref.shadowBlur) &&
            NearF(cfg.trailWidth, ref.trailWidth) &&
            NearF(cfg.trailDurationMs, ref.trailDurationMs) &&
            NearF(cfg.trailOpacity, ref.trailOpacity) &&
@@ -739,7 +747,8 @@ bool MatchesPresetTemplate(const AppConfig& cfg, ThemePreset p) {
            SameHex(cfg.customColorHex, ref.customColorHex) &&
            SameHex(cfg.customAccentHex, ref.customAccentHex) &&
            SameHex(cfg.customGlowColor2Hex, ref.customGlowColor2Hex) &&
-           SameHex(cfg.customTrailHex, ref.customTrailHex);
+           SameHex(cfg.customTrailHex, ref.customTrailHex) &&
+           SameHex(cfg.customShadowHex, ref.customShadowHex);
 }
 
 const std::unordered_set<std::string>& KnownTopLevelKeys() {
@@ -755,9 +764,11 @@ const std::unordered_set<std::string>& KnownTopLevelKeys() {
         "excludeFromCapture", "hardwareCursorMode", "autoHardwareCursorInRemote",
         "remoteCursorScale", "enableHotkeys", "toggleHotkey", "settingsHotkey",
         "hideTrayIcon", "capsLockIndicator", "capsLockIndicatorPos",
-        "glowStrength", "glowWidth", "sparkParticles", "autoHideDelaySec",
+        "glowStrength", "glowWidth", "shadowOpacity", "shadowBlur",
+        "sparkParticles", "autoHideDelaySec",
         "maxTrailNodes", "disabledProcesses",
-        "customColor", "customAccent", "customGlowColor2", "customTrailColor",
+        "autoSaveConfig", "uiTheme",
+        "customColor", "customAccent", "customGlowColor2", "customTrailColor", "customShadowColor",
         "customSkinPath", "customSkinOffsetX", "customSkinOffsetY",
         "savedProfile", "userPresets"
     };
@@ -973,6 +984,38 @@ CapsLockPos ParseCapsLockPosKey(const std::string& key) {
     return p;
 }
 
+const wchar_t* UiThemeModeDisplayName(UiThemeMode mode) {
+    switch (mode) {
+    case UiThemeMode::Light: return fc::i18n::Tr(L"Light");
+    case UiThemeMode::Dark:  return fc::i18n::Tr(L"Dark");
+    default:                 return fc::i18n::Tr(L"Follow system");
+    }
+}
+
+std::string UiThemeModeKeyName(UiThemeMode mode) {
+    switch (mode) {
+    case UiThemeMode::Light: return "light";
+    case UiThemeMode::Dark:  return "dark";
+    default:                 return "system";
+    }
+}
+
+namespace {
+bool TryParseUiThemeModeKey(const std::string& key, UiThemeMode& out) {
+    std::string k = ToLower(Trim(key));
+    if (k == "system" || k == "auto") { out = UiThemeMode::System; return true; }
+    if (k == "light") { out = UiThemeMode::Light; return true; }
+    if (k == "dark") { out = UiThemeMode::Dark; return true; }
+    return false;
+}
+} // namespace
+
+UiThemeMode ParseUiThemeModeKey(const std::string& key) {
+    UiThemeMode m = UiThemeMode::System;
+    TryParseUiThemeModeKey(key, m);
+    return m;
+}
+
 ThemeColors AppConfig::ResolveTheme() const {
     // Always resolve visual coefficients from the preserved basePreset and explicit HEX colors,
     // independent of whether `preset` display label flipped to Custom!
@@ -1055,7 +1098,7 @@ ThemeColors AppConfig::ResolveTheme() const {
         if (useDualPolarityInvert) {
             t.arrowFill       = { cr, cg, cb, std::min(0.86f, arrowOpacity) };
             t.arrowRim        = { ar, ag, ab, 0.98f };
-            t.arrowShadow     = { 0.02f, 0.02f, 0.04f, 0.56f };
+            t.arrowShadow     = { 0.02f, 0.02f, 0.04f, 0.42f };
             t.trailCore       = { tr, tg, tb, 1.0f };
             if (trailLuma > 0.65f && accentLuma > 0.85f) {
                 t.trailEdge   = { 0.08f, 0.10f, 0.15f, 0.62f };
@@ -1074,7 +1117,7 @@ ThemeColors AppConfig::ResolveTheme() const {
             }
             t.arrowFill       = { cr, cg, cb, arrowOpacity };
             t.arrowRim        = { rimR, rimG, rimB, rimA };
-            t.arrowShadow     = { ar * 0.45f, ag * 0.45f, ab * 0.45f, 0.38f };
+            t.arrowShadow     = { ar * 0.45f, ag * 0.45f, ab * 0.45f, 0.28f };
             t.trailCore       = { tr, tg, tb, 1.0f };
             t.trailEdge       = { ar, ag, ab, 0.48f };
             t.trailAlphaScale = 1.20f;
@@ -1082,6 +1125,23 @@ ThemeColors AppConfig::ResolveTheme() const {
         }
         break;
     }
+    }
+
+    // Apply user-configurable drop shadow opacity & optional custom shadow color.
+    // Default shadowOpacity = 0.30 preserves each mode's clean non-muddy balance
+    // (0.28 accent-tinted on fixed pointers, 0.42 dual-polarity on invert),
+    // 0.0 disables shadow completely, and higher values scale smoothly up to 1.0.
+    const float clampedShadowAlpha = std::clamp(shadowOpacity, 0.0f, 1.0f);
+    float shR = 0.0f, shG = 0.0f, shB = 0.0f;
+    if (!customShadowHex.empty() && ParseHexRGB(customShadowHex, shR, shG, shB)) {
+        t.arrowShadow = { shR, shG, shB, clampedShadowAlpha };
+    } else if (clampedShadowAlpha <= 0.001f) {
+        t.arrowShadow.a = 0.0f;
+    } else if (clampedShadowAlpha <= 0.30f) {
+        t.arrowShadow.a = t.arrowShadow.a * (clampedShadowAlpha / 0.30f);
+    } else {
+        const float u = (clampedShadowAlpha - 0.30f) / 0.70f;
+        t.arrowShadow.a = t.arrowShadow.a + (1.0f - t.arrowShadow.a) * u;
     }
 
     if (trailStyle == TrailStyle::Neon) {
@@ -1185,6 +1245,8 @@ bool AppConfig::ProfileMatchesAppearance(const SavedProfile& a, const SavedProfi
            NearF(a.arrowOpacity, b.arrowOpacity) &&
            NearF(a.glowStrength, b.glowStrength) &&
            NearF(a.glowWidth, b.glowWidth) &&
+           NearF(a.shadowOpacity, b.shadowOpacity) &&
+           NearF(a.shadowBlur, b.shadowBlur) &&
            NearF(a.trailWidth, b.trailWidth) &&
            NearF(a.trailDurationMs, b.trailDurationMs) &&
            NearF(a.trailOpacity, b.trailOpacity) &&
@@ -1197,6 +1259,7 @@ bool AppConfig::ProfileMatchesAppearance(const SavedProfile& a, const SavedProfi
            SameHex(a.customAccentHex, b.customAccentHex) &&
            SameHex(a.customGlowColor2Hex, b.customGlowColor2Hex) &&
            SameHex(a.customTrailHex, b.customTrailHex) &&
+           SameHex(a.customShadowHex, b.customShadowHex) &&
            a.customSkinPath == b.customSkinPath &&
            NearF(a.customSkinOffsetX, b.customSkinOffsetX) &&
            NearF(a.customSkinOffsetY, b.customSkinOffsetY);
@@ -1470,10 +1533,17 @@ bool ConfigManager::Load() {
     }
     GetJsonFloat(root, "glowStrength", cand.glowStrength);
     GetJsonFloat(root, "glowWidth", cand.glowWidth);
+    GetJsonFloat(root, "shadowOpacity", cand.shadowOpacity);
+    GetJsonFloat(root, "shadowBlur", cand.shadowBlur);
     GetJsonBool(root, "sparkParticles", cand.sparkParticles);
     GetJsonFloat(root, "autoHideDelaySec", cand.autoHideDelaySec);
     GetJsonInt(root, "maxTrailNodes", cand.maxTrailNodes);
     GetJsonStringArray(root, "disabledProcesses", cand.disabledProcesses);
+    GetJsonBool(root, "autoSaveConfig", cand.autoSaveConfig);
+    if (GetJsonString(root, "uiTheme", sVal)) {
+        UiThemeMode parsed = UiThemeMode::System;
+        if (TryParseUiThemeModeKey(sVal, parsed)) cand.uiTheme = parsed;
+    }
 
     GetJsonString(root, "customSkinPath", cand.customSkinPath);
     GetJsonFloat(root, "customSkinOffsetX", cand.customSkinOffsetX);
@@ -1485,6 +1555,9 @@ bool ConfigManager::Load() {
         cand.customGlowColor2Hex.clear();
     }
     const bool hasCustomTrail = GetJsonString(root, "customTrailColor", cand.customTrailHex);
+    if (!GetJsonString(root, "customShadowColor", cand.customShadowHex)) {
+        cand.customShadowHex.clear();
+    }
 
     // Seamless migration of legacy pre-v2.5.3 configs:
     // Old Invert configs stored customTrailColor="#3D4454" / customColor="#1E222B" while ResolveTheme()
@@ -1559,6 +1632,8 @@ bool ConfigManager::Load() {
         sawAppearanceField |= GetJsonFloat(spObj, "arrowOpacity", sp.arrowOpacity);
         sawAppearanceField |= GetJsonFloat(spObj, "glowStrength", sp.glowStrength);
         sawAppearanceField |= GetJsonFloat(spObj, "glowWidth", sp.glowWidth);
+        sawAppearanceField |= GetJsonFloat(spObj, "shadowOpacity", sp.shadowOpacity);
+        sawAppearanceField |= GetJsonFloat(spObj, "shadowBlur", sp.shadowBlur);
         sawAppearanceField |= GetJsonFloat(spObj, "trailWidth", sp.trailWidth);
         sawAppearanceField |= GetJsonFloat(spObj, "trailDurationMs", sp.trailDurationMs);
         sawAppearanceField |= GetJsonFloat(spObj, "trailOpacity", sp.trailOpacity);
@@ -1577,6 +1652,8 @@ bool ConfigManager::Load() {
         if (GetJsonString(spObj, "customGlowColor2", hex)) { sp.customGlowColor2Hex = hex; sawAppearanceField = true; }
         else sp.customGlowColor2Hex.clear();
         if (GetJsonString(spObj, "customTrailColor", hex)) { sp.customTrailHex = hex; sawAppearanceField = true; }
+        if (GetJsonString(spObj, "customShadowColor", hex)) { sp.customShadowHex = hex; sawAppearanceField = true; }
+        else sp.customShadowHex.clear();
         if (GetJsonString(spObj, "customSkinPath", hex)) { sp.customSkinPath = hex; sawAppearanceField = true; }
         sawAppearanceField |= GetJsonFloat(spObj, "customSkinOffsetX", sp.customSkinOffsetX);
         sawAppearanceField |= GetJsonFloat(spObj, "customSkinOffsetY", sp.customSkinOffsetY);
@@ -1675,6 +1752,8 @@ void ConfigManager::ClampConfig(AppConfig& cfg) {
     cfg.morphOutMs        = clampParam(finiteOr(cfg.morphOutMs, appDefaults.morphOutMs), ParamId::MorphOutMs);
     cfg.glowStrength      = std::clamp(finiteOr(cfg.glowStrength, appDefaults.glowStrength), 0.0f, 1.0f);
     cfg.glowWidth         = std::clamp(finiteOr(cfg.glowWidth, appDefaults.glowWidth), 0.30f, 3.00f);
+    cfg.shadowOpacity     = std::clamp(finiteOr(cfg.shadowOpacity, appDefaults.shadowOpacity), 0.0f, 1.0f);
+    cfg.shadowBlur        = std::clamp(finiteOr(cfg.shadowBlur, appDefaults.shadowBlur), 0.40f, 2.50f);
     cfg.autoHideDelaySec  = clampParam(finiteOr(cfg.autoHideDelaySec, appDefaults.autoHideDelaySec), ParamId::AutoHideDelaySec);
     cfg.maxTrailNodes     = std::clamp(cfg.maxTrailNodes, 12, 128);
     cfg.remoteCursorScale = std::clamp(finiteOr(cfg.remoteCursorScale, appDefaults.remoteCursorScale), 0.20f, 2.50f);
@@ -1695,6 +1774,8 @@ void ConfigManager::ClampConfig(AppConfig& cfg) {
         sp.arrowOpacity      = std::clamp(finiteOr(sp.arrowOpacity, profileDefaults.arrowOpacity), 0.2f, 1.0f);
         sp.glowStrength      = std::clamp(finiteOr(sp.glowStrength, profileDefaults.glowStrength), 0.0f, 1.0f);
         sp.glowWidth         = std::clamp(finiteOr(sp.glowWidth, profileDefaults.glowWidth), 0.30f, 3.00f);
+        sp.shadowOpacity     = std::clamp(finiteOr(sp.shadowOpacity, profileDefaults.shadowOpacity), 0.0f, 1.0f);
+        sp.shadowBlur        = std::clamp(finiteOr(sp.shadowBlur, profileDefaults.shadowBlur), 0.40f, 2.50f);
         sp.trailWidth        = clampParam(finiteOr(sp.trailWidth, profileDefaults.trailWidth), ParamId::TrailWidth);
         sp.trailDurationMs   = clampParam(finiteOr(sp.trailDurationMs, profileDefaults.trailDurationMs), ParamId::TrailDurationMs);
         sp.trailOpacity      = std::clamp(finiteOr(sp.trailOpacity, profileDefaults.trailOpacity), 0.05f, 1.0f);
@@ -1865,6 +1946,8 @@ bool ConfigManager::Save(bool forceOverwrite) {
         ofs << "  \"capsLockIndicatorPos\": \"" << CapsLockPosKeyName(config_.capsLockIndicatorPos) << "\",\n";
         ofs << "  \"glowStrength\": " << config_.glowStrength << ",\n";
         ofs << "  \"glowWidth\": " << config_.glowWidth << ",\n";
+        ofs << "  \"shadowOpacity\": " << config_.shadowOpacity << ",\n";
+        ofs << "  \"shadowBlur\": " << config_.shadowBlur << ",\n";
         ofs << "  \"sparkParticles\": " << (config_.sparkParticles ? "true" : "false") << ",\n";
         ofs << "  \"autoHideDelaySec\": " << config_.autoHideDelaySec << ",\n";
         ofs << "  \"maxTrailNodes\": " << config_.maxTrailNodes << ",\n";
@@ -1874,10 +1957,13 @@ bool ConfigManager::Save(bool forceOverwrite) {
             ofs << "\"" << EscapeJsonString(config_.disabledProcesses[i]) << "\"";
         }
         ofs << "],\n";
+        ofs << "  \"autoSaveConfig\": " << (config_.autoSaveConfig ? "true" : "false") << ",\n";
+        ofs << "  \"uiTheme\": \"" << UiThemeModeKeyName(config_.uiTheme) << "\",\n";
         ofs << "  \"customColor\": \"" << EscapeJsonString(config_.customColorHex) << "\",\n";
         ofs << "  \"customAccent\": \"" << EscapeJsonString(config_.customAccentHex) << "\",\n";
         ofs << "  \"customGlowColor2\": \"" << EscapeJsonString(config_.customGlowColor2Hex) << "\",\n";
         ofs << "  \"customTrailColor\": \"" << EscapeJsonString(config_.customTrailHex) << "\",\n";
+        ofs << "  \"customShadowColor\": \"" << EscapeJsonString(config_.customShadowHex) << "\",\n";
         ofs << "  \"customSkinPath\": \"" << EscapeJsonString(config_.customSkinPath) << "\",\n";
         ofs << "  \"customSkinOffsetX\": " << config_.customSkinOffsetX << ",\n";
         ofs << "  \"customSkinOffsetY\": " << config_.customSkinOffsetY;
@@ -1906,6 +1992,8 @@ bool ConfigManager::Save(bool forceOverwrite) {
             ofs << ind << "\"arrowOpacity\": " << sp.arrowOpacity << ",\n";
             ofs << ind << "\"glowStrength\": " << sp.glowStrength << ",\n";
             ofs << ind << "\"glowWidth\": " << sp.glowWidth << ",\n";
+            ofs << ind << "\"shadowOpacity\": " << sp.shadowOpacity << ",\n";
+            ofs << ind << "\"shadowBlur\": " << sp.shadowBlur << ",\n";
             ofs << ind << "\"trailWidth\": " << sp.trailWidth << ",\n";
             ofs << ind << "\"trailDurationMs\": " << sp.trailDurationMs << ",\n";
             ofs << ind << "\"trailOpacity\": " << sp.trailOpacity << ",\n";
@@ -1918,6 +2006,7 @@ bool ConfigManager::Save(bool forceOverwrite) {
             ofs << ind << "\"customAccent\": \"" << EscapeJsonString(sp.customAccentHex) << "\",\n";
             ofs << ind << "\"customGlowColor2\": \"" << EscapeJsonString(sp.customGlowColor2Hex) << "\",\n";
             ofs << ind << "\"customTrailColor\": \"" << EscapeJsonString(sp.customTrailHex) << "\",\n";
+            ofs << ind << "\"customShadowColor\": \"" << EscapeJsonString(sp.customShadowHex) << "\",\n";
             ofs << ind << "\"customSkinPath\": \"" << EscapeJsonString(sp.customSkinPath) << "\",\n";
             ofs << ind << "\"customSkinOffsetX\": " << sp.customSkinOffsetX << ",\n";
             ofs << ind << "\"customSkinOffsetY\": " << sp.customSkinOffsetY << "\n";
@@ -2033,6 +2122,8 @@ bool ConfigManager::UpdateConfig(const AppConfig& cfg, bool saveToDisk, bool for
 void AppConfig::RestoreDefaults() {
     AppConfig defaults;
     defaults.language = std::move(language);
+    defaults.autoSaveConfig = autoSaveConfig;
+    defaults.uiTheme = uiTheme;
     defaults.savedProfile = std::move(savedProfile);
     defaults.userPresets = std::move(userPresets);
     *this = std::move(defaults);
