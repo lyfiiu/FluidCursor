@@ -61,6 +61,30 @@ bool VerifyWindowCaptureExclusion(HWND hwnd, bool wantExclude) {
     return actual == desired;
 }
 
+// Win10 click-through fix for the DirectComposition capture-exclusion presenter:
+// A top-level WS_EX_NOREDIRECTIONBITMAP window WITHOUT WS_EX_LAYERED still receives every real
+// mouse click from other processes, even with WS_EX_TRANSPARENT (WS_EX_TRANSPARENT only makes a
+// window transparent for same-thread hit-testing and paint ordering). A WS_EX_LAYERED window with
+// WS_EX_TRANSPARENT passes clicks through across processes, but on Windows 10
+// SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE) is rejected once the window is layered.
+// Order solves both: bind WDA_EXCLUDEFROMCAPTURE while the window is still non-layered, THEN add
+// WS_EX_LAYERED. The binding survives the style change (GetWindowDisplayAffinity stays 0x11 and
+// later SetWindowDisplayAffinity calls on the layered window keep succeeding), the DirectComposition
+// visual keeps rendering, and WS_EX_TRANSPARENT now makes the window click-through. Verified on
+// Windows 10 19045 (real cross-process SendInput clicks, WDA, DComp surface pixels).
+bool AddLayeredStyleForDCompOverlay(HWND hwnd) {
+    if (!hwnd || !IsWindow(hwnd)) return false;
+    const LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    if (ex & WS_EX_LAYERED) return true;
+    SetLastError(0);
+    const LONG_PTR prev = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED);
+    if (prev == 0 && GetLastError() != 0) return false;
+    SetWindowPos(
+        hwnd, nullptr, 0, 0, 0, 0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    return (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_LAYERED) != 0;
+}
+
 constexpr wchar_t kOverlayClassName[] = L"FluidCursorOverlayClass";
 constexpr DWORD kZbidUIAccess = 2;
 
@@ -574,8 +598,10 @@ HWND D3DRenderer::CreateSingleOverlayWindow() {
     }
 
     // Standard UpdateLayeredWindow style (NO WS_EX_NOREDIRECTIONBITMAP, NO SetLayeredWindowAttributes!)
-    // except in Win10 DirectComposition capture-exclusion mode where WDA_EXCLUDEFROMCAPTURE requires
-    // WS_EX_NOREDIRECTIONBITMAP without WS_EX_LAYERED (#89).
+    // except in Win10 DirectComposition capture-exclusion mode: the window is CREATED with
+    // WS_EX_NOREDIRECTIONBITMAP only (no WS_EX_LAYERED), because WDA_EXCLUDEFROMCAPTURE requires
+    // that to bind (#89); WS_EX_LAYERED is added right after WDA is bound so the window is
+    // click-through across processes (see AddLayeredStyleForDCompOverlay).
     const DWORD exStyle = (dcompMode_ ? WS_EX_NOREDIRECTIONBITMAP : WS_EX_LAYERED) |
                           WS_EX_TRANSPARENT |
                           WS_EX_TOPMOST |
@@ -617,8 +643,27 @@ HWND D3DRenderer::CreateSingleOverlayWindow() {
         initX, initY, 1, 1,
         SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
 
-    if (dcompMode_ && excludeFromCapture_) {
-        VerifyWindowCaptureExclusion(hwnd, true);
+    if (dcompMode_) {
+        // Bind capture exclusion while the window is still non-layered (Win10 rejects WDA on a
+        // layered window), then make it layered so WS_EX_TRANSPARENT passes clicks through to the
+        // windows underneath instead of swallowing the entire desktop.
+        if (excludeFromCapture_) {
+            VerifyWindowCaptureExclusion(hwnd, true);
+        }
+        if (!AddLayeredStyleForDCompOverlay(hwnd)) {
+            // Never leave a non-layered topmost overlay behind: it would swallow every click.
+            RemovePropW(hwnd, L"NonRudeHWND");
+            DestroyWindow(hwnd);
+            return nullptr;
+        }
+        if (excludeFromCapture_ && !VerifyWindowCaptureExclusion(hwnd, true)) {
+            // This system dropped WDA_EXCLUDEFROMCAPTURE across the style change: give up the
+            // DComp presenter (EnableDCompCaptureExclusionMode falls back to the ULW_ALPHA layered
+            // window, which is always click-through) instead of risking a broken overlay.
+            RemovePropW(hwnd, L"NonRudeHWND");
+            DestroyWindow(hwnd);
+            return nullptr;
+        }
     }
     // Note (#89): In ULW_ALPHA mode, do NOT call SetWindowDisplayAffinity before the first
     // UpdateLayeredWindow; SubmitTransparentOneByOne/SetCaptureExclusion binds WDA_EXCLUDEFROMCAPTURE
