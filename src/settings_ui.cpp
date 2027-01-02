@@ -120,11 +120,8 @@ enum ActionId : int {
     ACT_CHECK_UPDATES   = 4,
     ACT_UIACCESS        = 5,
     ACT_LANGUAGE        = 6,
-    ACT_SAVE_PROFILE    = 7,
-    ACT_LOAD_PROFILE    = 8,
     ACT_PICK_SKIN       = 9,
     ACT_PRESETS         = 10,
-    ACT_CLEAR_PROFILE   = 11,
     ACT_UNDO_PROFILE    = 12,
     ACT_RETRY_SAVE      = 13,
     ACT_USE_FIXED       = 14,
@@ -3843,7 +3840,13 @@ void SettingsUI::ShowPresetMenu(const RECT& anchor) {
         }
     }
     items.push_back(FluentMenuItem::Separator());
-    items.push_back(FluentMenuItem::Action(300, fc::i18n::Tr(L"+ Save current as new preset..."), false, saved.size() < 20));
+    const bool presetLimitReached = saved.size() >= kMaxUserPresets;
+    items.push_back(FluentMenuItem::Action(300, fc::i18n::Tr(L"+ Save current as new preset..."), false, !presetLimitReached));
+    // A greyed-out row alone reads as a broken button, and this custom menu has no
+    // hover tooltips, so the limit is spelled out in a header row instead.
+    if (presetLimitReached) {
+        items.push_back(FluentMenuItem::Header(fc::i18n::Tr(L"Preset limit reached (20) - delete one to save a new preset")));
+    }
 
     POINT pt{ anchor.left, anchor.bottom + S(4) };
     ClientToScreen(hwnd_, &pt);
@@ -4155,25 +4158,6 @@ void SettingsUI::HandleClick(HitItem item) {
         } else if (item.id == ACT_RESET_SHADOW) {
             currentCfg_.customShadowHex.clear();
             NotifyConfigChanged(true, true);
-        } else if (item.id == ACT_SAVE_PROFILE) {
-            if (currentCfg_.savedProfile.valid) {
-                int ans = ShowFluentMessageBox(
-                    hwnd_,
-                    fc::i18n::Tr(L"Overwrite your existing saved profile with the current settings?"),
-                    fc::i18n::Tr(L"Save profile"),
-                    MB_YESNO | MB_ICONQUESTION);
-                if (ans != IDYES) return;
-            }
-            currentCfg_.SaveCurrentToProfile();
-            NotifyConfigChanged(true, false);
-        } else if (item.id == ACT_LOAD_PROFILE) {
-            if (currentCfg_.ApplySavedProfile()) NotifyConfigChanged(true, false);
-        } else if (item.id == ACT_CLEAR_PROFILE) {
-            if (currentCfg_.savedProfile.valid && ShowFluentMessageBox(hwnd_, fc::i18n::Tr(L"Delete saved profile?"),
-                L"FluidCursor", MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES) {
-                currentCfg_.ClearSavedProfile();
-                NotifyConfigChanged(true, false);
-            }
         } else if (item.id == ACT_UNDO_PROFILE) {
             UndoChange();
         } else if (item.id == ACT_RETRY_SAVE) {
