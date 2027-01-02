@@ -1545,6 +1545,8 @@ void CursorGuard::ApplySlotMode(HardwareSlotMode targetMode, bool forceReinstall
         targetMode = HardwareSlotMode::Native;
     }
 
+    constexpr size_t hand = static_cast<size_t>(CursorShape::Hand);
+    bool repairHand = false;
     // Self-heal if Windows or another app externally called SPI_SETCURSORS while we armed non-native slots.
     // Verify both shared handle identity and slot 0's non-zero sentinel hotspot every 120ms so shell
     // flyouts or grouped taskbar popups that drop cached HCURSOR overrides recover immediately.
@@ -1569,6 +1571,13 @@ void CursorGuard::ApplySlotMode(HardwareSlotMode targetMode, bool forceReinstall
                     resetDetected = true;
                 }
             }
+            // OCR_HAND can be restored independently, even in place. Check its
+            // actual mask rather than assuming a healthy arrow covers all slots.
+            if (!resetDetected && targetMode == HardwareSlotMode::Transparent && slotActive_[hand]) {
+                HCURSOR current = LoadCursorW(nullptr, kSlots[hand].idcId);
+                repairHand = current && (!slotModified_[hand] || current != sharedHandles_[hand] ||
+                                         !IsBlankCursor(current));
+            }
         }
         if (resetDetected) {
             slotModified_.fill(false);
@@ -1577,7 +1586,7 @@ void CursorGuard::ApplySlotMode(HardwareSlotMode targetMode, bool forceReinstall
         }
     }
 
-    if (!forceReinstall && slotMode_ == targetMode) return;
+    if (!forceReinstall && !repairHand && slotMode_ == targetMode) return;
 
     if (targetMode == HardwareSlotMode::Transparent || targetMode == HardwareSlotMode::CustomHardware) {
         // RAII guard: keep Win11 CURSOR_CREATION_SCALING_NONE active around CopyIcon in CustomHardware
@@ -1609,7 +1618,7 @@ void CursorGuard::ApplySlotMode(HardwareSlotMode targetMode, bool forceReinstall
         bool anyApplied = false;
         for (size_t i = 0; i < kSlotCount; ++i) {
             if (!slotActive_[i] || !srcArray[i]) continue;
-            if (modeChanging || !slotModified_[i]) {
+            if (modeChanging || !slotModified_[i] || (repairHand && i == hand)) {
                 HCURSOR copy = static_cast<HCURSOR>(CopyIcon(srcArray[i]));
                 if (copy) {
                     if (SetSystemCursor(copy, kSlots[i].ocrId)) {
