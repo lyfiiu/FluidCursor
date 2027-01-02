@@ -2089,7 +2089,9 @@ bool SettingsUI::IsItemEnabled(const HitItem& item) const {
         }
         break;
     case HitKind::ActionButton:
-        if (item.id == ACT_UNDO_PROFILE) return !history_.empty();
+        // Keep this in sync with UndoChange(): a click during a slider drag is
+        // ignored there, so the button must not look clickable.
+        if (item.id == ACT_UNDO_PROFILE) return !history_.empty() && activeSliderId_ < 0;
         break;
     }
     return true;
@@ -3350,7 +3352,17 @@ void SettingsUI::AdoptConfig(const AppConfig& cfg) {
     if (hwnd_ && GetCapture() == hwnd_) ReleaseCapture();
     CommitSliderInlineEdit(false);
     capturingHotkeyId_ = -1;
-    history_.clear();
+    // An external replace (tray/hotkey preset, config.json hot-reload) must stay
+    // undoable in Settings: push the previously committed state instead of
+    // dropping the whole stack. The very first adopt of a window session has an
+    // empty stack and a default committedCfg_, so it must not become a fake
+    // Undo step; a sync that resolves to what is already committed is a no-op
+    // and needs no step either.
+    if (!history_.empty() && committedCfg_ != cfg) {
+        constexpr size_t maxUndo = 32;
+        if (history_.size() == maxUndo) history_.erase(history_.begin());
+        history_.push_back(std::move(committedCfg_));
+    }
     committedCfg_ = currentCfg_ = cfg;
 }
 
