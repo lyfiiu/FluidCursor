@@ -35,8 +35,13 @@ bool TestDefaultAndConfigPersistence() {
         ofs << "{\n  \"preset\": \"obsidian\",\n  \"cursorStyle\": \"classic\"\n}\n";
     }
     fc::ConfigManager mgr(legacyPath);
+    // Load() re-derives the identity from the stored values: this partial legacy file names the
+    // obsidian preset but leaves trailWidth/colours at the factory defaults, so it is Custom with
+    // the stored label kept as the base preset (rendered as "Obsidian · Edited").
     if (!mgr.Load() || mgr.Get().morphAnimation != fc::MorphAnimStyle::Grow ||
-        mgr.Get().preset != fc::ThemePreset::Obsidian) {
+        mgr.Get().preset != fc::ThemePreset::Custom ||
+        mgr.Get().basePreset != fc::ThemePreset::Obsidian ||
+        mgr.Get().preset != mgr.Get().DetectMatchingPreset()) {
         std::printf("FAIL: legacy config load did not preserve settings or default to Grow\n");
         DeleteFileW(legacyPath.c_str());
         return false;
