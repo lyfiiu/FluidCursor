@@ -127,6 +127,9 @@ private:
     bool IsItemEnabled(const HitItem& item) const;
     void HandleClick(HitItem item);
     void ShowPresetMenu(const RECT& anchor);
+    // Asks before replacing a saved preset with the current appearance, then replaces
+    // only the same preset in the same slot (config.json can hot-reload meanwhile).
+    bool ConfirmOverwriteUserPreset(size_t idx);
     void ShowExclusionsMenu(const RECT& anchor);
     void UndoChange();
     void FinishSliderDrag(bool cancel);

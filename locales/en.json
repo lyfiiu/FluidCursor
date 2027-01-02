@@ -273,5 +273,7 @@
   "Unsaved": "Unsaved",
   "Unsaved changes": "Unsaved changes",
   "Yes": "Yes",
-  "You have unsaved changes. Save before closing?": "You have unsaved changes. Save before closing?"
+  "You have unsaved changes. Save before closing?": "You have unsaved changes. Save before closing?",
+  "Overwrite this saved preset with the current settings?": "Overwrite this saved preset with the current settings?",
+  "Overwrite preset": "Overwrite preset"
 }

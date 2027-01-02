@@ -273,5 +273,7 @@
   "Unsaved": "Ungespeichert",
   "Unsaved changes": "Ungespeicherte Änderungen",
   "Yes": "Ja",
-  "You have unsaved changes. Save before closing?": "Sie haben ungespeicherte Änderungen. Vor dem Schließen speichern?"
+  "You have unsaved changes. Save before closing?": "Sie haben ungespeicherte Änderungen. Vor dem Schließen speichern?",
+  "Overwrite this saved preset with the current settings?": "Dieses gespeicherte Preset mit den aktuellen Einstellungen überschreiben?",
+  "Overwrite preset": "Preset überschreiben"
 }

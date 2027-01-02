@@ -185,6 +185,9 @@ struct FluentMenuItem {
     bool trailingDanger = false;
     UINT trailingId2 = 0;
     wchar_t trailingGlyph2 = 0;
+    // Optional hover hints for the inline buttons above (empty = no tooltip).
+    std::wstring trailingTooltip;
+    std::wstring trailingTooltip2;
     std::vector<FluentMenuItem> submenu;
 
     static FluentMenuItem Separator() {
@@ -264,8 +267,32 @@ struct FluentMenuSession {
     UINT chosenCmd = 0;
     bool done = false;
 
+    // Delayed hover hint for inline trailing buttons. One periodic thread timer polls the
+    // cursor while a target is active, so the hint also disappears when the pointer leaves
+    // the popup (moving onto another application sends this thread no WM_MOUSEMOVE).
+    static constexpr UINT_PTR kTooltipTimerId = 0xFC71;
+    static constexpr UINT kTooltipDelayMs = 550;
+    static constexpr UINT kTooltipPollMs = 50;
+    HWND tooltipHwnd = nullptr;
+    int tooltipTargetPanel = -1;
+    int tooltipTargetRow = -1;
+    int tooltipTargetTrail = 0;
+    std::wstring tooltipText;
+    bool tooltipShown = false;
+    bool tooltipTimerRunning = false;
+    UINT_PTR tooltipTimerId = 0; // id SetTimer actually assigned (thread timers may renumber)
+    ULONGLONG tooltipStartTick = 0;
+
     int S(int dip) const { return MulDiv(dip, static_cast<int>(dpi), 96); }
     float Sf(float dip) const { return dip * (static_cast<float>(dpi) / 96.0f); }
+
+    ~FluentMenuSession() {
+        ResetTooltipTarget();
+        if (tooltipHwnd && IsWindow(tooltipHwnd)) {
+            DestroyWindow(tooltipHwnd);
+            tooltipHwnd = nullptr;
+        }
+    }
 
     bool IsMenuWindow(HWND h) const {
         for (const auto& p : panels) {
@@ -281,7 +308,231 @@ struct FluentMenuSession {
         return -1;
     }
 
+    std::wstring TrailingTooltipText(int panelIdx, int row, int trail) const {
+        if (panelIdx < 0 || static_cast<size_t>(panelIdx) >= panels.size()) return {};
+        const Panel& p = *panels[static_cast<size_t>(panelIdx)];
+        if (row < 0 || static_cast<size_t>(row) >= p.items->size()) return {};
+        const auto& it = (*p.items)[static_cast<size_t>(row)];
+        if (it.kind != FluentMenuItem::Kind::Action || !it.enabled) return {};
+        if (trail == 1 && it.trailingId != 0) return it.trailingTooltip;
+        if (trail == 2 && it.trailingId2 != 0) return it.trailingTooltip2;
+        return {};
+    }
+
+    void ResetTooltipTarget() {
+        if (tooltipTimerRunning) {
+            KillTimer(nullptr, tooltipTimerId);
+            tooltipTimerRunning = false;
+        }
+        tooltipTimerId = 0;
+        if (tooltipHwnd && IsWindow(tooltipHwnd) && IsWindowVisible(tooltipHwnd)) {
+            ShowWindow(tooltipHwnd, SW_HIDE);
+        }
+        tooltipShown = false;
+        tooltipTargetPanel = -1;
+        tooltipTargetRow = -1;
+        tooltipTargetTrail = 0;
+        tooltipText.clear();
+        tooltipStartTick = 0;
+    }
+
+    void UpdateTooltipTarget(int panelIdx, int row, int trail) {
+        const std::wstring text = TrailingTooltipText(panelIdx, row, trail);
+        const bool eligible = !text.empty();
+        const int np = eligible ? panelIdx : -1;
+        const int nr = eligible ? row : -1;
+        const int nt = eligible ? trail : 0;
+        if (np == tooltipTargetPanel && nr == tooltipTargetRow &&
+            nt == tooltipTargetTrail && text == tooltipText) {
+            return;
+        }
+        ResetTooltipTarget();
+        if (!eligible) return;
+        tooltipTargetPanel = np;
+        tooltipTargetRow = nr;
+        tooltipTargetTrail = nt;
+        tooltipText = text;
+        tooltipStartTick = GetTickCount64();
+        tooltipTimerId = SetTimer(nullptr, kTooltipTimerId, kTooltipPollMs, nullptr);
+        tooltipTimerRunning = tooltipTimerId != 0;
+    }
+
+    void OnTooltipTimer() {
+        if (tooltipTargetPanel < 0 || tooltipTargetRow < 0 ||
+            static_cast<size_t>(tooltipTargetPanel) >= panels.size()) {
+            ResetTooltipTarget();
+            return;
+        }
+        Panel& p = *panels[static_cast<size_t>(tooltipTargetPanel)];
+        POINT sp{};
+        GetCursorPos(&sp);
+        POINT cp = sp;
+        ScreenToClient(p.hwnd, &cp);
+        int r = -1, tr = 0;
+        HitTestPanel(p, cp, r, tr);
+        if (r != tooltipTargetRow || tr != tooltipTargetTrail) {
+            UpdateTooltipTarget(tooltipTargetPanel, r, tr);
+            return;
+        }
+        if (!tooltipShown && GetTickCount64() - tooltipStartTick >= kTooltipDelayMs) {
+            tooltipShown = ShowTooltip();
+        }
+    }
+
+    void EnsureTooltipWindow() {
+        if (tooltipHwnd && IsWindow(tooltipHwnd)) return;
+        HINSTANCE hInst = GetModuleHandleW(nullptr);
+        static bool tooltipClassRegistered = false;
+        if (!tooltipClassRegistered) {
+            WNDCLASSEXW wc{};
+            wc.cbSize = sizeof(wc);
+            wc.lpfnWndProc = StaticTooltipWndProc;
+            wc.hInstance = hInst;
+            wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+            wc.style = CS_DROPSHADOW;
+            wc.lpszClassName = L"FluidCursorFluentTooltipClass";
+            if (RegisterClassExW(&wc) != 0 || GetLastError() == ERROR_CLASS_ALREADY_EXISTS) {
+                tooltipClassRegistered = true;
+            }
+        }
+        tooltipHwnd = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
+            L"FluidCursorFluentTooltipClass", L"", WS_POPUP,
+            0, 0, 10, 10, nullptr, nullptr, hInst, this);
+        if (!tooltipHwnd) return;
+        const DWORD cornerPref = DWMWCP_ROUND;
+        DwmSetWindowAttribute(tooltipHwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &cornerPref, sizeof(cornerPref));
+        const COLORREF bCol = darkMode ? RGB(56, 56, 64) : RGB(224, 224, 230);
+        DwmSetWindowAttribute(tooltipHwnd, 34 /* DWMWA_BORDER_COLOR */, &bCol, sizeof(bCol));
+    }
+
+    bool ShowTooltip() {
+        if (tooltipText.empty() || tooltipTargetPanel < 0 ||
+            static_cast<size_t>(tooltipTargetPanel) >= panels.size()) return false;
+        const Panel& p = *panels[static_cast<size_t>(tooltipTargetPanel)];
+        if (tooltipTargetRow < 0 || static_cast<size_t>(tooltipTargetRow) >= p.items->size()) return false;
+        if (tooltipTargetTrail != 1 && tooltipTargetTrail != 2) return false;
+        EnsureTooltipWindow();
+        if (!tooltipHwnd) return false;
+        RECT btn = tooltipTargetTrail == 1
+            ? p.trailRect1[static_cast<size_t>(tooltipTargetRow)]
+            : p.trailRect2[static_cast<size_t>(tooltipTargetRow)];
+        OffsetRect(&btn, 0, -p.scrollY);
+        POINT tl{ btn.left, btn.top }, br{ btn.right, btn.bottom };
+        ClientToScreen(p.hwnd, &tl);
+        ClientToScreen(p.hwnd, &br);
+        RECT btnScreen{ tl.x, tl.y, br.x, br.y };
+
+        int textW = 0, textH = 0;
+        HDC screen = GetDC(nullptr);
+        if (screen) {
+            Gdiplus::Graphics g(screen);
+            g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
+            Gdiplus::Font f(PreferredUiFontFamily(), Sf(12.0f), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+            Gdiplus::StringFormat sf(Gdiplus::StringFormatFlagsNoWrap);
+            Gdiplus::RectF box{};
+            g.MeasureString(tooltipText.c_str(), -1, &f, Gdiplus::PointF(0, 0), &sf, &box);
+            textW = static_cast<int>(std::ceil(box.Width));
+            textH = static_cast<int>(std::ceil(box.Height));
+            ReleaseDC(nullptr, screen);
+        }
+        const int w = std::max(S(36), textW + S(18));
+        const int h = std::max(S(26), textH + S(8));
+
+        HMONITOR mon = MonitorFromRect(&btnScreen, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO mi{};
+        mi.cbSize = sizeof(mi);
+        RECT work{ 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
+        if (GetMonitorInfoW(mon, &mi)) work = mi.rcWork;
+        int x = (btnScreen.left + btnScreen.right - w) / 2;
+        int y = btnScreen.bottom + S(6);
+        if (y + h > work.bottom - S(4)) y = btnScreen.top - h - S(6);
+        const int minX = work.left + S(4);
+        const int maxX = std::max(minX, static_cast<int>(work.right - w - S(4)));
+        const int minY = work.top + S(4);
+        const int maxY = std::max(minY, static_cast<int>(work.bottom - h - S(4)));
+        x = std::clamp(x, minX, maxX);
+        y = std::clamp(y, minY, maxY);
+
+        SetWindowTextW(tooltipHwnd, tooltipText.c_str());
+        ShowWindow(tooltipHwnd, SW_SHOWNOACTIVATE);
+        SetWindowPos(tooltipHwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        InvalidateRect(tooltipHwnd, nullptr, FALSE);
+        return true;
+    }
+
+    void PaintTooltip(HDC hdc) {
+        RECT cr{};
+        GetClientRect(tooltipHwnd, &cr);
+        const int w = cr.right, h = cr.bottom;
+        if (w <= 0 || h <= 0) return;
+        HDC memDC = CreateCompatibleDC(hdc);
+        HBITMAP bmp = CreateCompatibleBitmap(hdc, w, h);
+        HGDIOBJ oldBmp = SelectObject(memDC, bmp);
+        {
+            Gdiplus::Graphics g(memDC);
+            g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+            g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
+            const Gdiplus::Color bgC = darkMode
+                ? Gdiplus::Color(255, 32, 32, 36)
+                : Gdiplus::Color(255, 255, 255, 255);
+            const Gdiplus::Color borderC = darkMode
+                ? Gdiplus::Color(255, 56, 56, 64)
+                : Gdiplus::Color(255, 224, 224, 230);
+            const Gdiplus::Color textC = darkMode
+                ? Gdiplus::Color(255, 243, 243, 245)
+                : Gdiplus::Color(255, 24, 24, 27);
+            Gdiplus::SolidBrush bgBr(bgC);
+            g.FillRectangle(&bgBr, 0, 0, w, h);
+            Gdiplus::Pen bd(borderC, 1.0f);
+            g.DrawRectangle(&bd, 0.5f, 0.5f, static_cast<float>(w) - 1.0f, static_cast<float>(h) - 1.0f);
+            Gdiplus::Font f(PreferredUiFontFamily(), Sf(12.0f), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+            Gdiplus::StringFormat sf(Gdiplus::StringFormatFlagsNoWrap);
+            sf.SetAlignment(Gdiplus::StringAlignmentNear);
+            sf.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+            sf.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
+            Gdiplus::SolidBrush tb(textC);
+            g.DrawString(tooltipText.c_str(), -1, &f,
+                         Gdiplus::RectF(static_cast<float>(S(9)), 0.0f,
+                                        static_cast<float>(w - S(18)), static_cast<float>(h)),
+                         &sf, &tb);
+        }
+        BitBlt(hdc, 0, 0, w, h, memDC, 0, 0, SRCCOPY);
+        SelectObject(memDC, oldBmp);
+        DeleteObject(bmp);
+        DeleteDC(memDC);
+    }
+
+    static LRESULT CALLBACK StaticTooltipWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+        FluentMenuSession* self = nullptr;
+        if (msg == WM_NCCREATE) {
+            auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
+            self = static_cast<FluentMenuSession*>(cs->lpCreateParams);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+        } else {
+            self = reinterpret_cast<FluentMenuSession*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        }
+        switch (msg) {
+        case WM_MOUSEACTIVATE:
+            return MA_NOACTIVATE;
+        case WM_NCHITTEST:
+            return HTTRANSPARENT;
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_PAINT: {
+            PAINTSTRUCT ps{};
+            HDC hdc = BeginPaint(hwnd, &ps);
+            if (self) self->PaintTooltip(hdc);
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+        default:
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
+        }
+    }
+
     void CloseFromLevel(size_t level) {
+        ResetTooltipTarget();
         while (panels.size() > level) {
             if (panels.back()->hwnd && IsWindow(panels.back()->hwnd)) {
                 DestroyWindow(panels.back()->hwnd);
@@ -718,6 +969,7 @@ struct FluentMenuSession {
             if (it.kind == FluentMenuItem::Kind::Action && it.enabled) {
                 p.hoverRow = idx;
                 p.hoverTrail = 0;
+                ResetTooltipTarget();
                 const RECT& r = p.rowRects[static_cast<size_t>(idx)];
                 if (r.top < p.scrollY) p.scrollY = std::max(0, static_cast<int>(r.top) - S(4));
                 else if (r.bottom > p.scrollY + p.height) p.scrollY = std::min(p.maxScrollY, static_cast<int>(r.bottom) - p.height + S(4));
@@ -891,6 +1143,11 @@ inline UINT TrackFluentPopupMenu(
                     }
                     continue;
                 }
+                if (msg.message == WM_TIMER && msg.hwnd == nullptr && sess.tooltipTimerRunning &&
+                    msg.wParam == sess.tooltipTimerId) {
+                    sess.OnTooltipTimer();
+                    continue;
+                }
                 if (msg.message == WM_MOUSEMOVE) {
                     POINT sp{};
                     GetCursorPos(&sp);
@@ -911,12 +1168,15 @@ inline UINT TrackFluentPopupMenu(
                             p.hoverTrail = tr;
                             InvalidateRect(p.hwnd, nullptr, FALSE);
                         }
+                        sess.UpdateTooltipTarget(hitPanel, r, tr);
                         if (r >= 0 && !(*p.items)[static_cast<size_t>(r)].submenu.empty()) {
                             sess.OpenSubmenuFor(hitPanel, r);
                         } else if (r >= 0 && p.openSubRow != -1) {
                             sess.CloseFromLevel(static_cast<size_t>(hitPanel) + 1);
                             InvalidateRect(p.hwnd, nullptr, FALSE);
                         }
+                    } else {
+                        sess.UpdateTooltipTarget(-1, -1, 0);
                     }
                     continue;
                 }
@@ -931,6 +1191,7 @@ inline UINT TrackFluentPopupMenu(
                             if (p.maxScrollY > 0) {
                                 const int delta = GET_WHEEL_DELTA_WPARAM(msg.wParam);
                                 p.scrollY = std::clamp(p.scrollY - (delta > 0 ? sess.S(36) : -sess.S(36)), 0, p.maxScrollY);
+                                sess.ResetTooltipTarget();
                                 InvalidateRect(p.hwnd, nullptr, FALSE);
                             }
                             break;
@@ -959,6 +1220,7 @@ inline UINT TrackFluentPopupMenu(
                     sess.HitTestPanel(p, cp, r, tr);
                     p.hoverRow = r;
                     p.hoverTrail = tr;
+                    sess.UpdateTooltipTarget(hitPanel, r, tr);
                     if (msg.message == WM_LBUTTONDOWN && r >= 0) {
                         sess.ActivateHovered(hitPanel);
                     }

@@ -273,5 +273,7 @@
   "Unsaved": "未保存",
   "Unsaved changes": "未保存的更改",
   "Yes": "是",
-  "You have unsaved changes. Save before closing?": "当前有未保存的更改，关闭前是否保存？"
+  "You have unsaved changes. Save before closing?": "当前有未保存的更改，关闭前是否保存？",
+  "Overwrite this saved preset with the current settings?": "确定用当前设置覆盖这个已保存的预设吗？",
+  "Overwrite preset": "覆盖预设"
 }

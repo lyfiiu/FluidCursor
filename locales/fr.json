@@ -273,5 +273,7 @@
   "Unsaved": "Non enregistré",
   "Unsaved changes": "Modifications non enregistrées",
   "Yes": "Oui",
-  "You have unsaved changes. Save before closing?": "Des modifications ne sont pas enregistrées. Enregistrer avant de fermer ?"
+  "You have unsaved changes. Save before closing?": "Des modifications ne sont pas enregistrées. Enregistrer avant de fermer ?",
+  "Overwrite this saved preset with the current settings?": "Remplacer ce préréglage enregistré par les paramètres actuels ?",
+  "Overwrite preset": "Remplacer le préréglage"
 }

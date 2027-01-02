@@ -3834,8 +3834,10 @@ void SettingsUI::ShowPresetMenu(const RECT& anchor) {
             row.trailingId = static_cast<UINT>(201 + i);
             row.trailingGlyph = L'×';
             row.trailingDanger = true;
+            row.trailingTooltip = fc::i18n::Tr(L"Delete preset");
             row.trailingId2 = static_cast<UINT>(101 + i);
             row.trailingGlyph2 = L'↻';
+            row.trailingTooltip2 = fc::i18n::Tr(L"Overwrite preset");
             items.push_back(std::move(row));
         }
     }
@@ -3852,22 +3854,16 @@ void SettingsUI::ShowPresetMenu(const RECT& anchor) {
     ClientToScreen(hwnd_, &pt);
     const UINT cmd = TrackFluentPopupMenu(hwnd_, items, pt, false, 232, dpi_);
 
-    // Apply and overwrite from this menu are single menu clicks and land in the
-    // Settings Undo history (NotifyConfigChanged keeps 32 complete AppConfig
-    // snapshots, userPresets included), so the header Undo button restores them.
-    // They stay unconfirmed; deleting a preset and saving over an existing name
-    // are the actions here that get an explicit question.
+    // Applying a preset stays a single menu click and lands in the Settings Undo
+    // history (NotifyConfigChanged keeps 32 complete AppConfig snapshots, userPresets
+    // included), so the header Undo button restores it. Overwriting and deleting a
+    // saved preset both ask first, as does saving over an existing name.
     if (cmd >= 1 && cmd <= saved.size()) {
         if (currentCfg_.ApplyUserPreset(cmd - 1)) {
             NotifyConfigChanged(true, false);
         }
     } else if (cmd >= 101 && cmd <= 100 + saved.size()) {
-        const size_t idx = cmd - 101;
-        if (idx < currentCfg_.userPresets.size()) {
-            const std::string keepName = currentCfg_.userPresets[idx].name;
-            currentCfg_.SaveOrUpdateUserPreset(keepName);
-            NotifyConfigChanged(true, false);
-        }
+        ConfirmOverwriteUserPreset(cmd - 101);
     } else if (cmd >= 201 && cmd <= 200 + saved.size()) {
         const size_t idx = cmd - 201;
         if (idx < currentCfg_.userPresets.size()) {
@@ -3916,6 +3912,27 @@ void SettingsUI::ShowPresetMenu(const RECT& anchor) {
         RecomputeHoverFromCursor();
         RequestRepaint();
     }
+}
+
+bool SettingsUI::ConfirmOverwriteUserPreset(size_t idx) {
+    if (idx >= currentCfg_.userPresets.size()) return false;
+    const std::string keepName = currentCfg_.userPresets[idx].name;
+    // The question names the preset, like the delete and same-name save prompts.
+    if (ShowFluentMessageBox(hwnd_,
+                    PresetConfirmPrompt(L"Overwrite this saved preset with the current settings?",
+                                        UserPresetDisplayName(currentCfg_, idx)).c_str(),
+                    fc::i18n::Tr(L"Overwrite preset"),
+                    MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDYES) {
+        return false;
+    }
+    // config.json can hot-reload while the prompt is open: only replace the same
+    // preset in the same slot, not whatever moved into it meanwhile.
+    if (idx >= currentCfg_.userPresets.size() || currentCfg_.userPresets[idx].name != keepName) {
+        return false;
+    }
+    if (currentCfg_.SaveOrUpdateUserPreset(keepName) < 0) return false;
+    NotifyConfigChanged(true, false);
+    return true;
 }
 
 void SettingsUI::ShowExclusionsMenu(const RECT& anchor) {

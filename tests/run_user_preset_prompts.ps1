@@ -23,6 +23,8 @@ function Check([bool]$ok, [string]$message) {
 # two-character escape that appears inside the C++ wide string literal (JSON holds real newlines).
 $promptKeys = @(
     'A saved preset with this name already exists. Overwrite it with the current settings?',
+    'Overwrite this saved preset with the current settings?',
+    'Overwrite preset',
     'Delete this saved preset?',
     'Delete preset'
 )
@@ -84,10 +86,11 @@ foreach ($key in $promptKeys) {
     Check ($allSource.Contains('L"' + $key + '"')) ("source holds the literal: " + $key)
 }
 foreach ($key in @('A saved preset with this name already exists. Overwrite it with the current settings?',
+                   'Overwrite this saved preset with the current settings?',
                    'Delete this saved preset?')) {
     Check ($settingsSource.Contains('PresetConfirmPrompt(L"' + $key + '"')) ("settings prompt uses Tr() helper: " + $key)
 }
-foreach ($key in @('Delete preset', 'Save preset')) {
+foreach ($key in @('Delete preset', 'Overwrite preset', 'Save preset')) {
     Check ($settingsSource.Contains('fc::i18n::Tr(L"' + $key + '")')) ("settings prompt title uses Tr(): " + $key)
 }
 # The confirmation points must precede the destructive call they guard.
@@ -99,6 +102,15 @@ $overwriteAt = $settingsSource.IndexOf('L"A saved preset with this name already 
 $saveCallAt = $settingsSource.IndexOf('currentCfg_.SaveOrUpdateUserPreset(rawName)')
 Check ($overwriteAt -ge 0) "settings_ui.cpp asks before replacing a same-name preset"
 Check ($overwriteAt -ge 0 -and $saveCallAt -gt $overwriteAt) "overwrite prompt is evaluated before saving the preset"
+# The inline overwrite button (↻) asks first too, and the question names the preset.
+$inlineOverwriteAt = $settingsSource.IndexOf('L"Overwrite this saved preset with the current settings?"')
+$inlineOverwriteCallAt = $settingsSource.IndexOf('currentCfg_.SaveOrUpdateUserPreset(keepName)')
+Check ($inlineOverwriteAt -ge 0) "settings_ui.cpp asks before overwriting a saved preset with the inline button"
+Check ($inlineOverwriteAt -ge 0 -and $inlineOverwriteCallAt -gt $inlineOverwriteAt) "inline overwrite prompt is evaluated before SaveOrUpdateUserPreset"
+Check ($settingsSource.Contains('ConfirmOverwriteUserPreset(cmd - 101);')) "the 101..120 menu command routes through the confirmed overwrite"
+# Both inline buttons carry a hover hint; the hints use translated button names.
+Check ($settingsSource.Contains('row.trailingTooltip = fc::i18n::Tr(L"Delete preset");')) "delete button has a hover hint"
+Check ($settingsSource.Contains('row.trailingTooltip2 = fc::i18n::Tr(L"Overwrite preset");')) "overwrite button has a hover hint"
 # Preset switching (both Settings menu and tray menu) remains instant with no confirmation popup.
 Check ($settingsSource.Contains('if (currentCfg_.ApplyUserPreset(cmd - 1)) {')) "menu apply remains direct (Undo covers it)"
 Check (-not $settingsSource.Contains('ApplyUserPreset(cmd - 1)) {' + "`n" + '            MessageBoxW')) "menu apply has no prompt"
