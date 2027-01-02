@@ -72,6 +72,9 @@ struct CursorGuardState {
     bool requestTopmostRefresh = false;
     bool hardwareCursorActive = false;
     bool shellBandOccluded = false;
+    // True while the hardware slots were swapped for transparent ones so the live
+    // SDF overlay can animate a busy cursor shape (Wait / AppStarting).
+    bool hardwareDeferredForAnimation = false;
 };
 
 class CursorGuard {

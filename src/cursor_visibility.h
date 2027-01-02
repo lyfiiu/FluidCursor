@@ -47,6 +47,18 @@ constexpr bool ShouldFallbackToHardwareCursor(
            hasCustomHardwareCursors && shellBandOccluded;
 }
 
+// A baked custom hardware cursor slot holds ONE still frame. Windows animates the native
+// Wait / AppStarting (spinner) glyphs itself, but a baked HCURSOR can never advance, so
+// hardware-pointer mode freezes those busy animations on the bake frame (#110: "pointer
+// animation stuck on a frame"). While such an animated shape is actually visible and not
+// occluded, hand it back to the live SDF overlay (which advances MotionSnapshot::timeSec)
+// instead of drawing the frozen hardware slot. Every static shape keeps the 0 ms hardware
+// pointer, and hidden/occluded busy cursors keep the hardware slot so nothing vanishes.
+constexpr bool ShouldDeferHardwareCursorToOverlay(
+    bool cursorInfoOk, bool showing, bool hasCursorHandle, bool occluded, bool animatedShape) {
+    return cursorInfoOk && showing && hasCursorHandle && !occluded && animatedShape;
+}
+
 // Shell-owned full-screen surfaces are not full-screen applications. In
 // particular, the Windows 11 Start / Task View / Alt+Tab surfaces are hosted by
 // explorer.exe in captionless MultitaskingViewFrame / XamlExplorerHostIslandWindow

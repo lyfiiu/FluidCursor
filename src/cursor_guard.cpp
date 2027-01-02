@@ -2247,6 +2247,42 @@ CursorGuardState CursorGuard::Update(
             ApplySlotMode(HardwareSlotMode::Native);
             return result;
         }
+        // A baked hardware slot is a single still frame, so the native Wait / AppStarting
+        // spin would freeze there forever (#110). Hand those animated shapes back to the
+        // live SDF overlay (full cursor + trail), exactly as software mode draws them, and
+        // re-arm the custom hardware pointer as soon as the app shows a static shape again.
+        CursorShape detected = CursorShape::Arrow;
+        bool detectedStandard = showing && ci.hCursor && DetectShapeFromHandle(ci.hCursor, detected);
+        // While deferring we install transparent slots; apps that cached a cursor handle
+        // before the swap report a transparent clone instead of the standard resource, so
+        // recognise those too (same helper the software path uses) and keep deferring.
+        if (!detectedStandard && showing && ci.hCursor) {
+            CursorShape cloneShape = CursorShape::Arrow;
+            if (MatchTransparentSlotClone(ci.hCursor, nowMs, cloneShape)) {
+                detectedStandard = true;
+                detected = cloneShape;
+            }
+        }
+        if (detectedStandard &&
+            ShouldDeferHardwareCursorToOverlay(cursorInfoOk, showing, ci.hCursor != nullptr,
+                                               occludedState_, IsAnimatedCursorShape(detected))) {
+            RestoreGrabCursor();
+            ApplySlotMode(HardwareSlotMode::Transparent);
+            result.mode = CursorControlMode::CustomCursorAndTrail;
+            result.shape = detected;
+            result.hardwareCursorActive = false;
+            result.hardwareDeferredForAnimation =
+                (slotMode_ == HardwareSlotMode::Transparent);
+            // If the transparent slots could not be installed the native busy cursor stays
+            // visible and we are simply back in trail-only mode for this frame.
+            if (!result.hardwareDeferredForAnimation) {
+                ApplySlotMode(HardwareSlotMode::CustomHardware);
+                result.hardwareCursorActive = (slotMode_ == HardwareSlotMode::CustomHardware);
+                result.mode = CursorControlMode::TrailOnly;
+                return result;
+            }
+            return result;
+        }
         // Physical 0.0ms hardware cursor mode:
         //  - NEVER invoke MagShowSystemCursor(FALSE) so remote sessions never lose cursor.
         //  - Arm CustomHardware BEFORE occlusion early return so moving over taskbar/Start menu/elevated windows
@@ -2258,7 +2294,6 @@ CursorGuardState CursorGuard::Update(
         if (!showing || !ci.hCursor || occludedState_) {
             return result; // Hide overlay trail while keeping hardware cursor armed
         }
-        CursorShape detected = CursorShape::Arrow;
         if (DetectShapeFromHandle(ci.hCursor, detected)) {
             result.shape = detected;
         }
