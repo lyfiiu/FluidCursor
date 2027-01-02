@@ -76,6 +76,10 @@ public:
     // On Win10 where ULW_ALPHA rejects WDA_EXCLUDEFROMCAPTURE, this triggers the lazy
     // DirectComposition (WS_EX_NOREDIRECTIONBITMAP) presenter so Snipaste/PixPin/BitBlt
     // genuinely exclude FluidCursor and BackdropSampler never self-captures (#89).
+    // Click-through (v2.9.0 regression): the DComp overlay is created non-layered, binds WDA,
+    // and only then gets WS_EX_LAYERED so WS_EX_TRANSPARENT works across processes on Win10
+    // (see AddLayeredStyleForDCompOverlay in d3d_renderer.cpp). If that sequence cannot be
+    // verified, the renderer falls back to the always-click-through ULW_ALPHA presenter.
     bool IsCaptureExclusionActive() const { return captureExclusionActive_; }
     bool IsDCompPresenterActive() const { return dcompMode_; }
     // Diagnostic/test hook to exercise the Win10 DirectComposition presenter path on Win11.
