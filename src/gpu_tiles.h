@@ -19,9 +19,10 @@ struct alignas(16) TileFrame {
     Float4 slash, animation;
     ColorRGBA glow2;
     Float4 shadowParams; // x = shadowBlur [0.4..2.5], y = prevCursorStyle (-1 or 0..8)
+    ColorRGBA clickColor; // rgb = click ripple color, a = strength [0.30..2.50]
     Float4 nodes[MotionEngine::kMaxShaderTrailPoints];
 };
-static_assert(sizeof(TileFrame) == (19 + 128) * 16);
+static_assert(sizeof(TileFrame) == (20 + 128) * 16);
 
 struct TileWork {
     uint32_t x, y, first, end;

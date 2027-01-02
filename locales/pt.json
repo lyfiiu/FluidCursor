@@ -275,5 +275,7 @@
   "Yes": "Sim",
   "You have unsaved changes. Save before closing?": "Há alterações não salvas. Salvar antes de fechar?",
   "Overwrite this saved preset with the current settings?": "Sobrescrever esta predefinição salva com as configurações atuais?",
-  "Overwrite preset": "Sobrescrever predefinição"
+  "Overwrite preset": "Sobrescrever predefinição",
+  "Click ripple strength": "Intensidade do pulso",
+  "Click ripple": "Cor do pulso"
 }

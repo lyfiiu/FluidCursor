@@ -28,6 +28,7 @@ cbuffer FrameCB : register(b0)
     float4 morphAnimParams;    // x = morphAnimation (0=Grow, 1=Spin), y = breathWave [0..1], z = glowWidth [0.3..3.0], w = rainbowCursor (0 or 1)
     float4 glow2Color;         // rgb = 2nd glow gradient color, a = 1 if enabled else 0
     float4 shadowParams;       // x = shadowBlur [0.4..2.5], y = prevCursorStyle (-1 or 0..8)
+    float4 clickRippleColor;   // rgb = click ripple color, a = strength multiplier [0.30..2.50]
 
     float4 trailNodes[128];    // xy = local px, z = radius px, w = normalized alpha [0..1]
 #ifndef FC_COMPUTE
@@ -1997,18 +1998,20 @@ inline constexpr const char* kFluidCursorHLSL_Part4 = R"HLSL(
         }
     }
 
-    // Layer E: Subtle tactile click ripple
+    // Layer E: Tactile click ripple (configurable intensity & independent color #112)
     float pulse = clickState.y;
     if (pulse > 0.001 && pulse < 0.999)
     {
+        float clickStr = clamp(clickRippleColor.a, 0.30, 2.50);
+        float clickHalfStroke = (0.75 + max(0.0, clickStr - 1.0) * 0.30) * dpi;
         float ease = 1.0 - pow(1.0 - pulse, 3.0);
         float ringR = lerp(cursorSize * 0.22, cursorSize * 1.15, ease);
-        float ringDist = abs(length(pix - clickState.zw) - ringR) - (0.75 * dpi);
+        float ringDist = abs(length(pix - clickState.zw) - ringR) - clickHalfStroke;
         float ringCov = 1.0 - smoothstep(-0.6 * dpi, 0.9 * dpi, ringDist);
-        float ringA = ringCov * (1.0 - pulse) * (1.0 - pulse) * 0.34;
+        float ringA = ringCov * (1.0 - pulse) * (1.0 - pulse) * min(0.95, 0.34 * clickStr);
         if (ringA > 0.0005)
         {
-            float3 cPremul = trailCoreColor.rgb * ringA;
+            float3 cPremul = clickRippleColor.rgb * ringA;
             outRGB = cPremul + outRGB * (1.0 - ringA);
             outA = ringA + outA * (1.0 - ringA);
         }

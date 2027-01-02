@@ -69,11 +69,13 @@ private:
         float glowWidth = -1.0f;
         float shadowOpacity = -1.0f;
         float shadowBlur = -1.0f;
+        float clickPulseStrength = -1.0f;
         std::string customColorHex;
         std::string customAccentHex;
         std::string customGlowColor2Hex;
         std::string customTrailHex;
         std::string customShadowHex;
+        std::string customClickColorHex;
 
         bool Matches(const AppConfig& cfg) const {
             return preset == cfg.preset && basePreset == cfg.basePreset &&
@@ -83,11 +85,13 @@ private:
                    glowWidth == cfg.glowWidth &&
                    shadowOpacity == cfg.shadowOpacity &&
                    shadowBlur == cfg.shadowBlur &&
+                   clickPulseStrength == cfg.clickPulseStrength &&
                    customColorHex == cfg.customColorHex &&
                    customAccentHex == cfg.customAccentHex &&
                    customGlowColor2Hex == cfg.customGlowColor2Hex &&
                    customTrailHex == cfg.customTrailHex &&
-                   customShadowHex == cfg.customShadowHex;
+                   customShadowHex == cfg.customShadowHex &&
+                   customClickColorHex == cfg.customClickColorHex;
         }
     };
 

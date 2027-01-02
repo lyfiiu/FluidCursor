@@ -529,9 +529,11 @@ AppConfig MakePresetTemplate(ThemePreset p) {
     t.glowWidth = 1.0f;
     t.shadowOpacity = 0.30f;
     t.shadowBlur = 1.0f;
+    t.clickPulseStrength = 1.0f;
     t.morphFullSpeed = 1050.0f;
     t.customGlowColor2Hex = "";
     t.customShadowHex = "";
+    t.customClickColorHex = "";
     switch (p) {
     case ThemePreset::Mist:
         t.cursorStyle       = CursorStyle::Skydive;
@@ -725,6 +727,7 @@ void CopyAppearance(Target& dst, const Source& src, bool includeSkin) {
     dst.sparkParticles = src.sparkParticles;
     dst.physicsMotionBlur = src.physicsMotionBlur;
     dst.clickPulse = src.clickPulse;
+    dst.clickPulseStrength = src.clickPulseStrength;
     dst.shakeToLocate = src.shakeToLocate;
     dst.shakeMaxScale = src.shakeMaxScale;
     dst.arrowSize = src.arrowSize;
@@ -746,6 +749,7 @@ void CopyAppearance(Target& dst, const Source& src, bool includeSkin) {
     dst.customGlowColor2Hex = src.customGlowColor2Hex;
     dst.customTrailHex = src.customTrailHex;
     dst.customShadowHex = src.customShadowHex;
+    dst.customClickColorHex = src.customClickColorHex;
     if (!includeSkin) return;
     dst.customSkinPath = src.customSkinPath;
     dst.customSkinOffsetX = src.customSkinOffsetX;
@@ -768,6 +772,7 @@ bool MatchesPresetTemplate(const AppConfig& cfg, ThemePreset p) {
            cfg.slashEffect == ref.slashEffect &&
            cfg.sparkParticles == ref.sparkParticles &&
            NearF(cfg.shakeMaxScale, ref.shakeMaxScale) &&
+           NearF(cfg.clickPulseStrength, ref.clickPulseStrength) &&
            NearF(cfg.arrowSize, ref.arrowSize) &&
            NearF(cfg.arrowOpacity, ref.arrowOpacity) &&
            NearF(cfg.glowStrength, ref.glowStrength) &&
@@ -786,7 +791,8 @@ bool MatchesPresetTemplate(const AppConfig& cfg, ThemePreset p) {
            SameHex(cfg.customAccentHex, ref.customAccentHex) &&
            SameHex(cfg.customGlowColor2Hex, ref.customGlowColor2Hex) &&
            SameHex(cfg.customTrailHex, ref.customTrailHex) &&
-           SameHex(cfg.customShadowHex, ref.customShadowHex);
+           SameHex(cfg.customShadowHex, ref.customShadowHex) &&
+           SameHex(cfg.customClickColorHex, ref.customClickColorHex);
 }
 
 const std::unordered_set<std::string>& KnownTopLevelKeys() {
@@ -797,7 +803,7 @@ const std::unordered_set<std::string>& KnownTopLevelKeys() {
         "speedColors", "arrowOpacity", "morphStartSpeed", "morphFullSpeed",
         "slashEffect", "morphInMs", "morphOutMs",
         "enableTrail", "enableMorph", "realInvertCursor", "invertMode",
-        "rainbowCursor", "breathingEffect", "pauseInFullscreen", "clickPulse",
+        "rainbowCursor", "breathingEffect", "pauseInFullscreen", "clickPulse", "clickPulseStrength",
         "physicsMotionBlur", "shakeToLocate", "shakeMaxScale", "cpuRendering", "gpuAcceleration",
         "excludeFromCapture", "hardwareCursorMode", "autoHardwareCursorInRemote",
         "remoteCursorScale", "enableHotkeys", "toggleHotkey", "settingsHotkey",
@@ -806,7 +812,7 @@ const std::unordered_set<std::string>& KnownTopLevelKeys() {
         "sparkParticles", "autoHideDelaySec",
         "maxTrailNodes", "disabledProcesses",
         "autoSaveConfig", "uiTheme",
-        "customColor", "customAccent", "customGlowColor2", "customTrailColor", "customShadowColor",
+        "customColor", "customAccent", "customGlowColor2", "customTrailColor", "customShadowColor", "customClickColor",
         "customSkinPath", "customSkinOffsetX", "customSkinOffsetY",
         "savedProfile", "userPresets"
     };
@@ -1202,6 +1208,14 @@ ThemeColors AppConfig::ResolveTheme() const {
         t.glowColor2 = { 0.0f, 0.0f, 0.0f, 0.0f };
     }
 
+    const float clickStr = std::clamp(clickPulseStrength, 0.30f, 2.50f);
+    float ccr = 0.0f, ccg = 0.0f, ccb = 0.0f;
+    if (!customClickColorHex.empty() && ParseHexRGB(customClickColorHex, ccr, ccg, ccb)) {
+        t.clickColor = { ccr, ccg, ccb, clickStr };
+    } else {
+        t.clickColor = { t.trailCore.r, t.trailCore.g, t.trailCore.b, clickStr };
+    }
+
     return t;
 }
 
@@ -1274,6 +1288,7 @@ bool AppConfig::ProfileMatchesAppearance(const SavedProfile& a, const SavedProfi
            a.slashEffect == b.slashEffect &&
            a.sparkParticles == b.sparkParticles &&
            NearF(a.shakeMaxScale, b.shakeMaxScale) &&
+           NearF(a.clickPulseStrength, b.clickPulseStrength) &&
            NearF(a.arrowSize, b.arrowSize) &&
            NearF(a.arrowOpacity, b.arrowOpacity) &&
            NearF(a.glowStrength, b.glowStrength) &&
@@ -1293,6 +1308,7 @@ bool AppConfig::ProfileMatchesAppearance(const SavedProfile& a, const SavedProfi
            SameHex(a.customGlowColor2Hex, b.customGlowColor2Hex) &&
            SameHex(a.customTrailHex, b.customTrailHex) &&
            SameHex(a.customShadowHex, b.customShadowHex) &&
+           SameHex(a.customClickColorHex, b.customClickColorHex) &&
            a.customSkinPath == b.customSkinPath &&
            NearF(a.customSkinOffsetX, b.customSkinOffsetX) &&
            NearF(a.customSkinOffsetY, b.customSkinOffsetY);
@@ -1546,6 +1562,7 @@ bool ConfigManager::Load() {
     GetJsonBool(root, "breathingEffect", cand.breathingEffect);
     GetJsonBool(root, "pauseInFullscreen", cand.pauseInFullscreen);
     GetJsonBool(root, "clickPulse", cand.clickPulse);
+    GetJsonFloat(root, "clickPulseStrength", cand.clickPulseStrength);
     GetJsonBool(root, "physicsMotionBlur", cand.physicsMotionBlur);
     GetJsonBool(root, "shakeToLocate", cand.shakeToLocate);
     GetJsonFloat(root, "shakeMaxScale", cand.shakeMaxScale);
@@ -1590,6 +1607,9 @@ bool ConfigManager::Load() {
     const bool hasCustomTrail = GetJsonString(root, "customTrailColor", cand.customTrailHex);
     if (!GetJsonString(root, "customShadowColor", cand.customShadowHex)) {
         cand.customShadowHex.clear();
+    }
+    if (!GetJsonString(root, "customClickColor", cand.customClickColorHex)) {
+        cand.customClickColorHex.clear();
     }
 
     // Seamless migration of the legacy built-in colours (see MigrateLegacyPresetHexes) so an upgrade
@@ -1661,6 +1681,7 @@ bool ConfigManager::Load() {
         sawAppearanceField |= GetJsonBool(spObj, "sparkParticles", sp.sparkParticles);
         sawAppearanceField |= GetJsonBool(spObj, "physicsMotionBlur", sp.physicsMotionBlur);
         sawAppearanceField |= GetJsonBool(spObj, "clickPulse", sp.clickPulse);
+        sawAppearanceField |= GetJsonFloat(spObj, "clickPulseStrength", sp.clickPulseStrength);
         sawAppearanceField |= GetJsonBool(spObj, "shakeToLocate", sp.shakeToLocate);
         sawAppearanceField |= GetJsonFloat(spObj, "shakeMaxScale", sp.shakeMaxScale);
         sawAppearanceField |= GetJsonFloat(spObj, "arrowSize", sp.arrowSize);
@@ -1689,6 +1710,8 @@ bool ConfigManager::Load() {
         if (GetJsonString(spObj, "customTrailColor", hex)) { sp.customTrailHex = hex; sawAppearanceField = true; }
         if (GetJsonString(spObj, "customShadowColor", hex)) { sp.customShadowHex = hex; sawAppearanceField = true; }
         else sp.customShadowHex.clear();
+        if (GetJsonString(spObj, "customClickColor", hex)) { sp.customClickColorHex = hex; sawAppearanceField = true; }
+        else sp.customClickColorHex.clear();
         if (GetJsonString(spObj, "customSkinPath", hex)) { sp.customSkinPath = hex; sawAppearanceField = true; }
         sawAppearanceField |= GetJsonFloat(spObj, "customSkinOffsetX", sp.customSkinOffsetX);
         sawAppearanceField |= GetJsonFloat(spObj, "customSkinOffsetY", sp.customSkinOffsetY);
@@ -1792,6 +1815,7 @@ void ConfigManager::ClampConfig(AppConfig& cfg) {
     cfg.glowWidth         = std::clamp(finiteOr(cfg.glowWidth, appDefaults.glowWidth), 0.30f, 3.00f);
     cfg.shadowOpacity     = std::clamp(finiteOr(cfg.shadowOpacity, appDefaults.shadowOpacity), 0.0f, 1.0f);
     cfg.shadowBlur        = std::clamp(finiteOr(cfg.shadowBlur, appDefaults.shadowBlur), 0.40f, 2.50f);
+    cfg.clickPulseStrength = std::clamp(finiteOr(cfg.clickPulseStrength, appDefaults.clickPulseStrength), 0.30f, 2.50f);
     cfg.autoHideDelaySec  = clampParam(finiteOr(cfg.autoHideDelaySec, appDefaults.autoHideDelaySec), ParamId::AutoHideDelaySec);
     cfg.maxTrailNodes     = std::clamp(cfg.maxTrailNodes, 12, 128);
     cfg.remoteCursorScale = std::clamp(finiteOr(cfg.remoteCursorScale, appDefaults.remoteCursorScale), 0.20f, 2.50f);
@@ -1814,6 +1838,7 @@ void ConfigManager::ClampConfig(AppConfig& cfg) {
         sp.glowWidth         = std::clamp(finiteOr(sp.glowWidth, profileDefaults.glowWidth), 0.30f, 3.00f);
         sp.shadowOpacity     = std::clamp(finiteOr(sp.shadowOpacity, profileDefaults.shadowOpacity), 0.0f, 1.0f);
         sp.shadowBlur        = std::clamp(finiteOr(sp.shadowBlur, profileDefaults.shadowBlur), 0.40f, 2.50f);
+        sp.clickPulseStrength = std::clamp(finiteOr(sp.clickPulseStrength, profileDefaults.clickPulseStrength), 0.30f, 2.50f);
         sp.trailWidth        = clampParam(finiteOr(sp.trailWidth, profileDefaults.trailWidth), ParamId::TrailWidth);
         sp.trailDurationMs   = clampParam(finiteOr(sp.trailDurationMs, profileDefaults.trailDurationMs), ParamId::TrailDurationMs);
         sp.trailOpacity      = std::clamp(finiteOr(sp.trailOpacity, profileDefaults.trailOpacity), 0.05f, 1.0f);
@@ -1967,6 +1992,7 @@ bool ConfigManager::Save(bool forceOverwrite) {
         ofs << "  \"breathingEffect\": " << (config_.breathingEffect ? "true" : "false") << ",\n";
         ofs << "  \"pauseInFullscreen\": " << (config_.pauseInFullscreen ? "true" : "false") << ",\n";
         ofs << "  \"clickPulse\": " << (config_.clickPulse ? "true" : "false") << ",\n";
+        ofs << "  \"clickPulseStrength\": " << config_.clickPulseStrength << ",\n";
         ofs << "  \"physicsMotionBlur\": " << (config_.physicsMotionBlur ? "true" : "false") << ",\n";
         ofs << "  \"shakeToLocate\": " << (config_.shakeToLocate ? "true" : "false") << ",\n";
         ofs << "  \"shakeMaxScale\": " << config_.shakeMaxScale << ",\n";
@@ -2002,6 +2028,7 @@ bool ConfigManager::Save(bool forceOverwrite) {
         ofs << "  \"customGlowColor2\": \"" << EscapeJsonString(config_.customGlowColor2Hex) << "\",\n";
         ofs << "  \"customTrailColor\": \"" << EscapeJsonString(config_.customTrailHex) << "\",\n";
         ofs << "  \"customShadowColor\": \"" << EscapeJsonString(config_.customShadowHex) << "\",\n";
+        ofs << "  \"customClickColor\": \"" << EscapeJsonString(config_.customClickColorHex) << "\",\n";
         ofs << "  \"customSkinPath\": \"" << EscapeJsonString(config_.customSkinPath) << "\",\n";
         ofs << "  \"customSkinOffsetX\": " << config_.customSkinOffsetX << ",\n";
         ofs << "  \"customSkinOffsetY\": " << config_.customSkinOffsetY;
@@ -2024,6 +2051,7 @@ bool ConfigManager::Save(bool forceOverwrite) {
             ofs << ind << "\"sparkParticles\": " << (sp.sparkParticles ? "true" : "false") << ",\n";
             ofs << ind << "\"physicsMotionBlur\": " << (sp.physicsMotionBlur ? "true" : "false") << ",\n";
             ofs << ind << "\"clickPulse\": " << (sp.clickPulse ? "true" : "false") << ",\n";
+            ofs << ind << "\"clickPulseStrength\": " << sp.clickPulseStrength << ",\n";
             ofs << ind << "\"shakeToLocate\": " << (sp.shakeToLocate ? "true" : "false") << ",\n";
             ofs << ind << "\"shakeMaxScale\": " << sp.shakeMaxScale << ",\n";
             ofs << ind << "\"arrowSize\": " << sp.arrowSize << ",\n";
@@ -2045,6 +2073,7 @@ bool ConfigManager::Save(bool forceOverwrite) {
             ofs << ind << "\"customGlowColor2\": \"" << EscapeJsonString(sp.customGlowColor2Hex) << "\",\n";
             ofs << ind << "\"customTrailColor\": \"" << EscapeJsonString(sp.customTrailHex) << "\",\n";
             ofs << ind << "\"customShadowColor\": \"" << EscapeJsonString(sp.customShadowHex) << "\",\n";
+            ofs << ind << "\"customClickColor\": \"" << EscapeJsonString(sp.customClickColorHex) << "\",\n";
             ofs << ind << "\"customSkinPath\": \"" << EscapeJsonString(sp.customSkinPath) << "\",\n";
             ofs << ind << "\"customSkinOffsetX\": " << sp.customSkinOffsetX << ",\n";
             ofs << ind << "\"customSkinOffsetY\": " << sp.customSkinOffsetY << "\n";

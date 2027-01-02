@@ -150,6 +150,7 @@ enum SliderId : int {
     SLD_SHAKE_SCALE,
     SLD_SHADOW_OPACITY,
     SLD_SHADOW_BLUR,
+    SLD_CLICK_STRENGTH,
     SLD_COUNT
 };
 
@@ -177,7 +178,8 @@ constexpr SliderSpec kSliderSpecs[SLD_COUNT] = {
     { L"Pointer opacity",     ParamId::ArrowOpacityPct,      true  },
     { L"Shake zoom",          ParamId::ShakeMaxScale,        true  },
     { L"Shadow opacity",      ParamId::ShadowOpacityPct,     true  },
-    { L"Shadow softness",     ParamId::ShadowBlurPct,        true  }
+    { L"Shadow softness",     ParamId::ShadowBlurPct,        true  },
+    { L"Click ripple strength", ParamId::ClickPulseStrengthPct, true }
 };
 
 inline const ParamRange& SliderRange(int sliderId) {
@@ -466,6 +468,7 @@ float GetSliderValue(const AppConfig& cfg, int sliderId) {
     case SLD_SHAKE_SCALE:   return cfg.shakeMaxScale;
     case SLD_SHADOW_OPACITY:return cfg.shadowOpacity * 100.0f;
     case SLD_SHADOW_BLUR:   return cfg.shadowBlur * 100.0f;
+    case SLD_CLICK_STRENGTH:return cfg.clickPulseStrength * 100.0f;
     default:                return 0.0f;
     }
 }
@@ -500,6 +503,7 @@ void SetSliderValue(AppConfig& cfg, int sliderId, float val) {
     case SLD_SHAKE_SCALE:   cfg.shakeMaxScale = std::clamp(std::round(val * 10.0f) * 0.1f, 1.5f, 4.5f); break;
     case SLD_SHADOW_OPACITY:cfg.shadowOpacity = std::clamp(std::round(val) / 100.0f, 0.0f, 1.0f); break;
     case SLD_SHADOW_BLUR:   cfg.shadowBlur = std::clamp(std::round(val) / 100.0f, 0.40f, 2.50f); break;
+    case SLD_CLICK_STRENGTH:cfg.clickPulseStrength = std::clamp(std::round(val) / 100.0f, 0.30f, 2.50f); break;
     default: break;
     }
 }
@@ -562,6 +566,9 @@ std::wstring FormatSliderValue(const AppConfig& cfg, int sliderId) {
         break;
     case SLD_SHADOW_BLUR:
         std::swprintf(buf, 32, L"%d%%", static_cast<int>(std::lround(cfg.shadowBlur * 100.0f)));
+        break;
+    case SLD_CLICK_STRENGTH:
+        std::swprintf(buf, 32, L"%d%%", static_cast<int>(std::lround(cfg.clickPulseStrength * 100.0f)));
         break;
     default:
         break;
@@ -696,6 +703,10 @@ DemoSpec BuildDemoSpec(const AppConfig& baseCfg, const std::vector<SettingsUI::H
             spec.cfg.enableTrail = true;
             spec.pattern = DemoPattern::TrailSweep;
             spec.badge = fc::i18n::Tr(L"Trail");
+        } else if (id == 5) {
+            spec.cfg.clickPulse = true;
+            spec.pattern = DemoPattern::ClickPulseDemo;
+            spec.badge = markPreview(fc::i18n::Tr(L"Click ripple"), !baseCfg.clickPulse);
         } else {
             spec.pattern = DemoPattern::PointerInspect;
             spec.badge = (id == 0) ? fc::i18n::Tr(L"Pointer")
@@ -809,6 +820,11 @@ DemoSpec BuildDemoSpec(const AppConfig& baseCfg, const std::vector<SettingsUI::H
             spec.cfg.shakeToLocate = true;
             spec.pattern = DemoPattern::ShakeLocateDemo;
             spec.badge = markPreview(fc::i18n::Tr(L"Shake zoom"), !baseCfg.shakeToLocate);
+            break;
+        case SLD_CLICK_STRENGTH:
+            spec.cfg.clickPulse = true;
+            spec.pattern = DemoPattern::ClickPulseDemo;
+            spec.badge = markPreview(fc::i18n::Tr(L"Click ripple strength"), !baseCfg.clickPulse);
             break;
         case SLD_AUTO_HIDE:
             spec.cfg.autoHideDelaySec = 0.80f;
@@ -2065,7 +2081,7 @@ bool SettingsUI::IsItemEnabled(const HitItem& item) const {
     const bool moving = trail || currentCfg_.enableMorph;
     switch (item.kind) {
     case HitKind::TrailTile: return trail;
-    case HitKind::ColorSwatch: return item.id != 3 || trail;
+    case HitKind::ColorSwatch: return (item.id != 3 || trail) && (item.id != 5 || currentCfg_.clickPulse);
     case HitKind::MorphTile: return currentCfg_.enableMorph;
     case HitKind::HotkeyPill: return currentCfg_.enableHotkeys;
     case HitKind::ToggleSwitch:
@@ -2083,6 +2099,8 @@ bool SettingsUI::IsItemEnabled(const HitItem& item) const {
             return currentCfg_.shakeToLocate;
         case SLD_SHADOW_BLUR:
             return currentCfg_.shadowOpacity > 0.005f;
+        case SLD_CLICK_STRENGTH:
+            return currentCfg_.clickPulse;
         }
         break;
     case HitKind::ActionButton:
@@ -2201,12 +2219,14 @@ void SettingsUI::RebuildLayout() {
         slider(SLD_MORPH_FULL, t + 73);
         slider(SLD_MORPH_IN, t + 109);
         slider(SLD_MORPH_OUT, t + 145);
-        const int b = section(156, L"Interactions");
+        const int b = section(236, L"Interactions");
         add(HitKind::ToggleSwitch, TGL_PHYSICS_BLUR, 204, b + 36, 162, 34);
         add(HitKind::ToggleSwitch, TGL_CLICK_PULSE, 375, b + 36, 162, 34);
         add(HitKind::ToggleSwitch, TGL_SHAKE_LOCATE, 546, b + 36, 162, 34);
         slider(SLD_AUTO_HIDE, b + 77);
         slider(SLD_SHAKE_SCALE, b + 111);
+        slider(SLD_CLICK_STRENGTH, b + 145);
+        add(HitKind::ColorSwatch, 5, 204, b + 181, 247, 44);
         break;
     }
     case RenderingPage: {
@@ -2829,10 +2849,12 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
             case HitKind::ColorSwatch: {
                 const bool isGradSwatch = (item.id == 2);
                 const bool isShadowSwatch = (item.id == 4);
+                const bool isClickSwatch = (item.id == 5);
                 const bool gradOn = isGradSwatch && !currentCfg_.customGlowColor2Hex.empty();
                 const bool customShadowOn = isShadowSwatch && !currentCfg_.customShadowHex.empty();
+                const bool customClickOn = isClickSwatch && !currentCfg_.customClickColorHex.empty();
                 Gdiplus::SolidBrush bg(isHover ? pal.tileHover : pal.tileBg);
-                Gdiplus::Pen bd((gradOn || customShadowOn || isHover) ? pal.accentBorder : pal.tileBorder, 1.0f);
+                Gdiplus::Pen bd((gradOn || customShadowOn || customClickOn || isHover) ? pal.accentBorder : pal.tileBorder, 1.0f);
                 FillRoundRect(g, bg, x, y, w, h, Sf(8.0f));
                 DrawRoundRect(g, bd, x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, Sf(8.0f));
 
@@ -2840,11 +2862,13 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
                                    : (item.id == 1) ? fc::i18n::Tr(L"Glow")
                                    : (item.id == 2) ? fc::i18n::Tr(L"Glow 2")
                                    : (item.id == 4) ? fc::i18n::Tr(L"Shadow")
+                                   : (item.id == 5) ? fc::i18n::Tr(L"Click ripple")
                                                     : fc::i18n::Tr(L"Trail");
                 std::string hexStr = (item.id == 0) ? currentCfg_.customColorHex
                                    : (item.id == 1) ? currentCfg_.customAccentHex
                                    : (item.id == 2) ? currentCfg_.customGlowColor2Hex
                                    : (item.id == 4) ? currentCfg_.customShadowHex
+                                   : (item.id == 5) ? currentCfg_.customClickColorHex
                                                     : currentCfg_.customTrailHex;
                 COLORREF cr = RGB(220, 228, 240);
                 auto rgbaToCr = [](const ColorRGBA& c) -> COLORREF {
@@ -2857,7 +2881,8 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
                 // adjusts its rendered rim. The swatch and color dialog must agree.
                 const auto fallback = item.id == 0 ? liveTheme.arrowFill :
                                       item.id == 3 ? liveTheme.trailCore :
-                                      item.id == 4 ? liveTheme.arrowShadow : liveTheme.arrowRim;
+                                      item.id == 4 ? liveTheme.arrowShadow :
+                                      item.id == 5 ? liveTheme.clickColor : liveTheme.arrowRim;
                 cr = ConfigManager::ParseHexToColorRef(hexStr, rgbaToCr(fallback));
                 hexStr = ConfigManager::ColorRefToHex(cr);
                 const bool compactSw = (w < Sf(140.0f));
@@ -2892,12 +2917,12 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
                 drawText(tag, -1, compactSw ? &fSmall : &fBody,
                     Gdiplus::RectF(textX, mid - Sf(17.5f), textW, Sf(17.0f)), &sfLeft, &brPrimary);
                 const bool off = isGradSwatch && !gradOn;
-                const bool autoShadow = isShadowSwatch && !customShadowOn;
+                const bool autoSwatch = (isShadowSwatch && !customShadowOn) || (isClickSwatch && !customClickOn);
                 const std::wstring value = off ? fc::i18n::Tr(L"Off")
-                    : autoShadow ? fc::i18n::Tr(L"Auto")
+                    : autoSwatch ? fc::i18n::Tr(L"Auto")
                     : Utf8ToWide(hexStr);
-                drawText(value.c_str(), -1, (off || autoShadow) ? &fSmall : &fMono,
-                    Gdiplus::RectF(textX, mid + Sf(0.5f), textW, Sf(17.0f)), &sfLeft, (off || autoShadow) ? &brMuted : &brSecondary);
+                drawText(value.c_str(), -1, (off || autoSwatch) ? &fSmall : &fMono,
+                    Gdiplus::RectF(textX, mid + Sf(0.5f), textW, Sf(17.0f)), &sfLeft, (off || autoSwatch) ? &brMuted : &brSecondary);
                 break;
             }
 
@@ -3520,6 +3545,15 @@ void SettingsUI::PickColor(int swatchIdx) {
         initial = currentCfg_.customShadowHex.empty()
             ? fallback
             : ConfigManager::ParseHexToColorRef(currentCfg_.customShadowHex, fallback);
+    } else if (swatchIdx == 5) {
+        ThemeColors t = currentCfg_.ResolveTheme();
+        COLORREF fallback = RGB(
+            static_cast<BYTE>(std::lround(t.clickColor.r * 255.0f)),
+            static_cast<BYTE>(std::lround(t.clickColor.g * 255.0f)),
+            static_cast<BYTE>(std::lround(t.clickColor.b * 255.0f)));
+        initial = currentCfg_.customClickColorHex.empty()
+            ? fallback
+            : ConfigManager::ParseHexToColorRef(currentCfg_.customClickColorHex, fallback);
     } else {
         ThemeColors t = currentCfg_.ResolveTheme();
         COLORREF fallback = RGB(
@@ -3548,6 +3582,8 @@ void SettingsUI::PickColor(int swatchIdx) {
         currentCfg_.customGlowColor2Hex = hex;
     } else if (swatchIdx == 4) {
         currentCfg_.customShadowHex = hex;
+    } else if (swatchIdx == 5) {
+        currentCfg_.customClickColorHex = hex;
     } else {
         currentCfg_.customTrailHex = hex;
     }
@@ -4937,6 +4973,9 @@ LRESULT SettingsUI::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 NotifyConfigChanged(true, true);
             } else if (item.kind == HitKind::ColorSwatch && item.id == 4 && !currentCfg_.customShadowHex.empty()) {
                 currentCfg_.customShadowHex.clear();
+                NotifyConfigChanged(true, true);
+            } else if (item.kind == HitKind::ColorSwatch && item.id == 5 && !currentCfg_.customClickColorHex.empty()) {
+                currentCfg_.customClickColorHex.clear();
                 NotifyConfigChanged(true, true);
             }
         }

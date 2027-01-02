@@ -275,5 +275,7 @@
   "Yes": "Да",
   "You have unsaved changes. Save before closing?": "Есть несохранённые изменения. Сохранить перед закрытием?",
   "Overwrite this saved preset with the current settings?": "Перезаписать этот сохранённый пресет текущими настройками?",
-  "Overwrite preset": "Перезаписать пресет"
+  "Overwrite preset": "Перезаписать пресет",
+  "Click ripple strength": "Яркость волны",
+  "Click ripple": "Цвет волны"
 }

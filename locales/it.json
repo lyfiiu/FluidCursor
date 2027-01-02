@@ -275,5 +275,7 @@
   "Yes": "Sì",
   "You have unsaved changes. Save before closing?": "Ci sono modifiche non salvate. Salvare prima di chiudere?",
   "Overwrite this saved preset with the current settings?": "Sovrascrivere questo preset salvato con le impostazioni correnti?",
-  "Overwrite preset": "Sovrascrivi preset"
+  "Overwrite preset": "Sovrascrivi preset",
+  "Click ripple strength": "Intensità onda",
+  "Click ripple": "Colore onda"
 }

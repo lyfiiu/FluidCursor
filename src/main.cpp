@@ -5,6 +5,7 @@
 #include "fluent_menu.h"
 #include "input_wake.h"
 #include "motion_engine.h"
+#include "pen_tracker.h"
 #include "d3d_renderer.h"
 #include "settings_ui.h"
 #include "tray_ui.h"
@@ -1257,12 +1258,49 @@ private:
     }
 
     void RegisterRawMouseInput() {
-        RAWINPUTDEVICE rid{};
-        rid.usUsagePage = 0x01;
-        rid.usUsage = 0x02;
-        rid.dwFlags = RIDEV_INPUTSINK;
-        rid.hwndTarget = hostHwnd_;
-        RegisterRawInputDevices(&rid, 1, sizeof(rid));
+        RAWINPUTDEVICE mouseRid{};
+        mouseRid.usUsagePage = 0x01; // HID_USAGE_PAGE_GENERIC
+        mouseRid.usUsage = 0x02;     // HID_USAGE_GENERIC_MOUSE
+        mouseRid.dwFlags = RIDEV_INPUTSINK;
+        mouseRid.hwndTarget = hostHwnd_;
+        RegisterRawInputDevices(&mouseRid, 1, sizeof(mouseRid));
+
+        // Separately subscribe to HID Digitizer & Pen tablets (#111: GAOMON / Wacom / Huion / Surface Pen)
+        // so pen motion tracks smoothly at native report rate or gracefully restores the native cursor
+        // whenever Windows Ink suppresses GetCursorPos updates during hover.
+        RAWINPUTDEVICE penRids[2]{};
+        penRids[0].usUsagePage = 0x0D; // HID_USAGE_PAGE_DIGITIZER
+        penRids[0].usUsage = 0x01;     // External Digitizer (pen tablets)
+        penRids[0].dwFlags = RIDEV_INPUTSINK;
+        penRids[0].hwndTarget = hostHwnd_;
+        penRids[1].usUsagePage = 0x0D; // HID_USAGE_PAGE_DIGITIZER
+        penRids[1].usUsage = 0x02;     // Integrated / HID Pen
+        penRids[1].dwFlags = RIDEV_INPUTSINK;
+        penRids[1].hwndTarget = hostHwnd_;
+        RegisterRawInputDevices(penRids, 2, sizeof(penRids[0]));
+    }
+
+    bool IsDigitizerPenDevice(HANDLE hDevice) {
+        if (!hDevice) return false;
+        for (size_t i = 0; i < hidPenCacheCount_; ++i) {
+            if (hidPenCache_[i].hDevice == hDevice) {
+                return hidPenCache_[i].isPen;
+            }
+        }
+        RID_DEVICE_INFO di{};
+        di.cbSize = sizeof(di);
+        UINT sz = sizeof(di);
+        bool isPen = false;
+        if (GetRawInputDeviceInfoW(hDevice, RIDI_DEVICEINFO, &di, &sz) != static_cast<UINT>(-1)) {
+            isPen = (di.dwType == RIM_TYPEHID) &&
+                    (di.hid.usUsagePage == 0x0D) &&
+                    (di.hid.usUsage == 0x01 || di.hid.usUsage == 0x02);
+        }
+        if (hidPenCacheCount_ >= hidPenCache_.size()) {
+            hidPenCacheCount_ = 0;
+        }
+        hidPenCache_[hidPenCacheCount_++] = { hDevice, isPen };
+        return isPen;
     }
 
     void HandleRawInput(HRAWINPUT hRaw) {
@@ -1281,14 +1319,58 @@ private:
         }
 
         const auto* raw = reinterpret_cast<const RAWINPUT*>(bufPtr);
+        if (raw->header.dwType == RIM_TYPEHID) {
+            if (!IsDigitizerPenDevice(raw->header.hDevice)) return;
+            POINT pt{};
+            if (!GetCursorPos(&pt)) return;
+            const size_t hidOff = offsetof(RAWINPUT, data.hid.bRawData);
+            const size_t availBytes = (size > hidOff) ? (size - hidOff) : 0;
+            const size_t reportBytes = std::min<size_t>(
+                availBytes,
+                static_cast<size_t>(raw->data.hid.dwSizeHid) * static_cast<size_t>(raw->data.hid.dwCount));
+            const uint64_t hash = fc::HashRawHidBytes(raw->data.hid.bRawData, reportBytes);
+            const ULONGLONG nowMs = GetTickCount64();
+            const double now = NowSec();
+
+            const fc::PenReportResult penRes = penTracker_.OnPenHidReport(pt, hash, nowMs);
+            penFallbackUntilMs_.store(penTracker_.FallbackUntilMs(), std::memory_order_release);
+
+            bool wake = penRes.wake;
+            if (penRes.pushSample) {
+                const bool tipDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+                std::lock_guard<std::mutex> lk(inputMutex_);
+                pendingSamples_.push_back({ static_cast<float>(pt.x) + 0.5f, static_cast<float>(pt.y) + 0.5f, now });
+                if (pendingSamples_.size() > 256) {
+                    pendingSamples_.erase(pendingSamples_.begin(), pendingSamples_.begin() + 128);
+                }
+                if (tipDown != penTipDown_) {
+                    penTipDown_ = tipDown;
+                    pendingClicks_.push_back({ tipDown, static_cast<float>(pt.x) + 0.5f, static_cast<float>(pt.y) + 0.5f, now });
+                }
+                wake = true;
+            } else if (penRes.fallbackActive) {
+                penTipDown_ = false;
+            }
+            if (wake) {
+                SetEvent(wakeEvent_);
+            }
+            return;
+        }
         if (raw->header.dwType != RIM_TYPEMOUSE) return;
 
         const RAWMOUSE& m = raw->data.mouse;
         POINT pt{};
         if (!GetCursorPos(&pt)) return;
         double now = NowSec();
+        const ULONGLONG nowMs = GetTickCount64();
 
         bool wake = fc::IsMiddleButtonEvent(m.usButtonFlags);
+        if (penTracker_.OnMouseEvent(m.ulExtraInformation, m.lLastX, m.lLastY, m.usButtonFlags, nowMs)) {
+            penTipDown_ = false;
+            if (penFallbackUntilMs_.exchange(0, std::memory_order_acq_rel) != 0) {
+                wake = true;
+            }
+        }
         {
             std::lock_guard<std::mutex> lk(inputMutex_);
             if (m.lLastX != 0 || m.lLastY != 0 || (m.usFlags & MOUSE_MOVE_ABSOLUTE) != 0) {
@@ -2287,7 +2369,10 @@ private:
 
             // Keep FluidCursor active even while our own tray context menu is open;
             // UIAccess and GW_HWNDPREV topmost lifting render cleanly above #32768 popup menus.
-            const bool effectiveEnabled = userEnabled_.load(std::memory_order_acquire);
+            // Yield cleanly to native OS cursors while an untracked Windows Ink pen/tablet is active (#111).
+            const ULONGLONG penFbUntil = penFallbackUntilMs_.load(std::memory_order_acquire);
+            const bool penUntrackedFallback = (penFbUntil != 0 && tickMs < penFbUntil);
+            const bool effectiveEnabled = userEnabled_.load(std::memory_order_acquire) && !penUntrackedFallback;
 
             const bool capsCursorMode = activeCfg.capsLockIndicator &&
                                         (activeCfg.capsLockIndicatorPos == CapsLockPos::Cursor);
@@ -2514,6 +2599,10 @@ private:
                     WaitBoundedSec(frameTimer, 0.014);
                 } else {
                     DWORD timeoutMs = 200u;
+                    if (penUntrackedFallback) {
+                        DWORD rem = (penFbUntil > tickMs) ? static_cast<DWORD>(penFbUntil - tickMs) : 1u;
+                        timeoutMs = std::min(timeoutMs, std::max<DWORD>(1u, rem));
+                    }
                     if (hwRebuildPending) {
                         DWORD rem = (hwRebuildReadyMs > tickMs) ? static_cast<DWORD>(hwRebuildReadyMs - tickMs) : 1u;
                         timeoutMs = std::min(timeoutMs, std::max<DWORD>(1u, rem));
@@ -2734,6 +2823,14 @@ private:
     std::vector<PendingSample> pendingSamples_;
     std::vector<PendingClick> pendingClicks_;
     std::vector<BYTE> rawBuf_;
+    fc::PenInputTracker penTracker_;
+    bool penTipDown_ = false;
+    struct HidPenCacheEntry {
+        HANDLE hDevice = nullptr;
+        bool isPen = false;
+    };
+    std::array<HidPenCacheEntry, 16> hidPenCache_{};
+    size_t hidPenCacheCount_ = 0;
 
     std::atomic<bool> running_{ false };
     std::atomic<bool> userEnabled_{ true };
@@ -2742,6 +2839,7 @@ private:
     std::atomic<bool> displayDirty_{ false };
     std::atomic<bool> backdropDirty_{ false };
     std::atomic<ULONGLONG> middleCursorPollUntilMs_{ 0 };
+    std::atomic<ULONGLONG> penFallbackUntilMs_{ 0 };
     std::atomic<bool> updateCheckInFlight_{ false };
 
     std::thread renderThread_;

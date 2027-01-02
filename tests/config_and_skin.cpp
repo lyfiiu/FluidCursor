@@ -375,6 +375,19 @@ int main() {
             CHECK(std::abs(cs.arrowShadow.g - 0.40f) < 0.02f);
             CHECK(std::abs(cs.arrowShadow.b - 0.80f) < 0.02f);
             CHECK(std::abs(cs.arrowShadow.a - 0.65f) < 0.01f);
+
+            // #112 customizable click ripple strength & independent color
+            CHECK(std::abs(ct.clickColor.a - 1.0f) < 0.01f);
+            CHECK(std::abs(ct.clickColor.r - ct.trailCore.r) < 0.01f &&
+                  std::abs(ct.clickColor.b - ct.trailCore.b) < 0.01f);
+            fc::AppConfig customClick = cyanFixed;
+            customClick.clickPulseStrength = 2.15f;
+            customClick.customClickColorHex = "#FF6600";
+            const fc::ThemeColors cc = customClick.ResolveTheme();
+            CHECK(std::abs(cc.clickColor.r - 1.0f) < 0.02f);
+            CHECK(std::abs(cc.clickColor.g - 0.40f) < 0.02f);
+            CHECK(std::abs(cc.clickColor.b - 0.0f) < 0.02f);
+            CHECK(std::abs(cc.clickColor.a - 2.15f) < 0.01f);
         }
 
         fs::remove_all(tmpDir, ec);

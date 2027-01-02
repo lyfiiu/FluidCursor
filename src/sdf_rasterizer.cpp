@@ -1188,11 +1188,13 @@ const ThemeColors& SdfRasterizer::ResolveThemeCached(const AppConfig& cfg) {
         cachedThemeKey_.glowWidth = cfg.glowWidth;
         cachedThemeKey_.shadowOpacity = cfg.shadowOpacity;
         cachedThemeKey_.shadowBlur = cfg.shadowBlur;
+        cachedThemeKey_.clickPulseStrength = cfg.clickPulseStrength;
         cachedThemeKey_.customColorHex = cfg.customColorHex;
         cachedThemeKey_.customAccentHex = cfg.customAccentHex;
         cachedThemeKey_.customGlowColor2Hex = cfg.customGlowColor2Hex;
         cachedThemeKey_.customTrailHex = cfg.customTrailHex;
         cachedThemeKey_.customShadowHex = cfg.customShadowHex;
+        cachedThemeKey_.customClickColorHex = cfg.customClickColorHex;
         cachedTheme_ = cfg.ResolveTheme();
         hasCachedTheme_ = true;
     }
@@ -1276,6 +1278,8 @@ void SdfRasterizer::RenderToBuffer(
         : 0.0f;
     const float shadowBlurScale = std::clamp(cfg.shadowBlur, 0.40f, 2.50f);
     const Vec3 trailCoreRGB{ theme.trailCore.r, theme.trailCore.g, theme.trailCore.b };
+    const Vec3 clickRippleRGB{ theme.clickColor.r, theme.clickColor.g, theme.clickColor.b };
+    const float clickStrength = std::clamp(theme.clickColor.a, 0.30f, 2.50f);
     const Vec3 trailEdgeRGB{ theme.trailEdge.r, theme.trailEdge.g, theme.trailEdge.b };
     const float trailEdgeA = theme.trailEdge.a;
     const float glowWidth = std::clamp(cfg.glowWidth, 0.30f, 3.00f);
@@ -1440,14 +1444,15 @@ void SdfRasterizer::RenderToBuffer(
     const float clickPulse = snap.clickPulse;
     const bool hasClick = (clickPulse > 0.001f && clickPulse < 0.999f);
     const Vec2 clickPos{ snap.clickX - originX, snap.clickY - originY };
+    const float clickHalfStroke = (0.75f + std::max(0.0f, clickStrength - 1.0f) * 0.30f) * dpi;
     float clickRingR = 0.0f;
     float clickBaseA = 0.0f;
     if (hasClick) {
         const float invP = 1.0f - clickPulse;
         const float ease = 1.0f - invP * invP * invP;
         clickRingR = Lerp(cursorSize * 0.22f, cursorSize * 1.15f, ease);
-        clickBaseA = invP * invP * 0.34f;
-        const float cPad = clickRingR + 1.65f * dpi + 2.0f;
+        clickBaseA = invP * invP * std::min(0.95f, 0.34f * clickStrength);
+        const float cPad = clickRingR + clickHalfStroke + 0.90f * dpi + 2.0f;
         markRectFlag(clickPos.x - cPad, clickPos.y - cPad, clickPos.x + cPad, clickPos.y + cPad, kTileClick);
     }
 
@@ -1589,6 +1594,7 @@ void SdfRasterizer::RenderToBuffer(
             frame.animation = { growMode ? 0.f : 1.f, breathWave, glowWidth, useRainbowCursor ? 1.f : 0.f };
             frame.glow2 = theme.glowColor2;
             frame.shadowParams = { shadowBlurScale, (prevCursorStyle != cursorStyle) ? float(prevCursorStyle) : -1.f, 0.f, 0.f };
+            frame.clickColor = theme.clickColor;
             for (int i = 0; i < trailCount; ++i) {
                 const auto& n = snap.trail[i];
                 frame.nodes[i] = {n.x - originX, n.y - originY, n.radius, n.alpha};
@@ -2078,13 +2084,13 @@ void SdfRasterizer::RenderToBuffer(
 
                     // Layer E: Tactile click ripple
                     if (tileClick) {
-                        const float ringDist = std::abs(Length(pix - clickPos) - clickRingR) - (0.75f * dpi);
+                        const float ringDist = std::abs(Length(pix - clickPos) - clickRingR) - clickHalfStroke;
                         if (ringDist < 0.9f * dpi) {
                             const float ringCov = 1.0f - SmoothStep(-0.6f * dpi, 0.9f * dpi, ringDist);
                             const float ringA = ringCov * clickBaseA;
                             if (ringA > 0.0005f) {
                                 const float invC = 1.0f - ringA;
-                                outRGB = trailCoreRGB * ringA + outRGB * invC;
+                                outRGB = clickRippleRGB * ringA + outRGB * invC;
                                 outA = ringA + outA * invC;
                             }
                         }

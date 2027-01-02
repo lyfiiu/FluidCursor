@@ -7,8 +7,8 @@
 
 namespace fc {
 
-inline constexpr const wchar_t* kAppVersionW = L"2.9.0";
-inline constexpr const char* kAppVersionA = "2.9.0";
+inline constexpr const wchar_t* kAppVersionW = L"2.9.1";
+inline constexpr const char* kAppVersionA = "2.9.1";
 
 // Standard upper-left pointer rest orientation (-116 deg in screen Y-down coords)
 inline constexpr float kRestAngleRad = -2.0245819f;
@@ -84,6 +84,7 @@ enum class ParamId : int {
     ShakeMaxScale,
     ShadowOpacityPct,
     ShadowBlurPct,
+    ClickPulseStrengthPct,
     Count
 };
 
@@ -111,7 +112,8 @@ constexpr ParamRange kParamRanges[static_cast<int>(ParamId::Count)] = {
     {  20.0f,  100.0f,  1.0f }, // ArrowOpacity (%)
     {   1.5f,    4.5f,  0.1f }, // ShakeMaxScale (x)
     {   0.0f,  100.0f,  2.0f }, // ShadowOpacityPct (%)
-    {  40.0f,  250.0f,  5.0f }  // ShadowBlurPct (%)
+    {  40.0f,  250.0f,  5.0f }, // ShadowBlurPct (%)
+    {  30.0f,  250.0f,  5.0f }  // ClickPulseStrengthPct (%)
 };
 
 struct ColorRGBA {
@@ -128,6 +130,7 @@ struct ThemeColors {
     ColorRGBA trailCore;       // Main trail ribbon color (RGB, alpha controlled separately)
     ColorRGBA trailEdge;       // Subtle contrast edge / outer glow tint of trail
     ColorRGBA glowColor2{ 0.0f, 0.0f, 0.0f, 0.0f }; // Optional 2nd glow gradient color (a = 1 when enabled)
+    ColorRGBA clickColor{ 1.0f, 1.0f, 1.0f, 1.0f }; // rgb = click ripple color, a = strength multiplier [0.30..2.50]
     float trailAlphaScale = 1.0f;
     float glowBoost = 0.0f;
 };
@@ -151,6 +154,7 @@ struct SavedProfile {
     bool sparkParticles = false;
     bool physicsMotionBlur = false;
     bool clickPulse = true;
+    float clickPulseStrength = 1.0f;
     bool shakeToLocate = false;
     float shakeMaxScale = 2.6f;
     float arrowSize = 22.0f;
@@ -172,6 +176,7 @@ struct SavedProfile {
     std::string customGlowColor2Hex = "";
     std::string customTrailHex = "#EBF2FF";
     std::string customShadowHex = "";
+    std::string customClickColorHex = "";
     std::string customSkinPath = "";
     float customSkinOffsetX = 0.0f;
     float customSkinOffsetY = 0.0f;
@@ -216,6 +221,7 @@ struct AppConfig {
     bool breathingEffect = false;     // Subtle sinusoidal breathing glow pulse while resting
     bool pauseInFullscreen = true;
     bool clickPulse = true;
+    float clickPulseStrength = 1.0f;  // Click ripple strength/visibility multiplier [0.30..2.50]
     bool directionalRecovery = true;  // CW/CCW curvature-aware bloom & angular settle (in Spin mode)
     bool physicsMotionBlur = false;   // Frame-displacement physical shutter motion blur trail mode
     bool shakeToLocate = false;       // macOS-style shake cursor rapidly to enlarge & locate
@@ -251,6 +257,7 @@ struct AppConfig {
     std::string customGlowColor2Hex = "";
     std::string customTrailHex = "#EBF2FF";
     std::string customShadowHex = ""; // Empty = clean automatic shadow tint; #RRGGBB = custom shadow color
+    std::string customClickColorHex = ""; // Empty = follow trail color; #RRGGBB = independent click ripple color
 
     // Optional path to user-imported .cur / .ani / .png cursor skin or folder (active when cursorStyle == CustomSkin)
     std::string customSkinPath = "";

@@ -413,6 +413,11 @@ void RunScenario(
 } // namespace
 
 int wmain(int argc, wchar_t** argv) {
+    // Match FluidCursor.exe's Per-Monitor V2 DPI awareness so GetSystemMetrics, window rects,
+    // SetCursorPos, and BitBlt(GetDC(nullptr)) all share exact 1:1 physical desktop coordinates
+    // on HiDPI displays (e.g. 125%/150%/200% scaling).
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+
     if (argc >= 2 && std::wcscmp(argv[1], L"--click-target") == 0) {
         return RunTarget(argc, argv);
     }

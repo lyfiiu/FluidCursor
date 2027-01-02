@@ -87,6 +87,9 @@ void Compare(SdfRasterizer& r, GpuTiles& gpu) {
         cfg.breathingEffect = (i % 7 == 0);
         cfg.glowWidth = (i % 5 == 0) ? 2.4f : ((i % 5 == 1) ? 0.5f : 1.0f);
         if (i % 3 == 0) cfg.customGlowColor2Hex = "#F472B6";
+        cfg.clickPulseStrength = (i % 4 == 0) ? 2.2f : ((i % 4 == 1) ? 0.45f : 1.0f);
+        if (i % 4 == 0) cfg.customClickColorHex = "#FF4D8D";
+        else if (i % 4 == 2) cfg.customClickColorHex = "#22D3EE";
         cfg.arrowSize = 29.f;
         const bool trail = i >= shapes * 14;
         auto s = Sample(w, h, trail ? 128 : 0);
@@ -97,7 +100,8 @@ void Compare(SdfRasterizer& r, GpuTiles& gpu) {
         s.masterOpacity = i % 3 ? 1.f : .66f;
         s.arrowAngle = i % 2 ? MotionEngine::kRestAngleRad : -1.33f;
         s.clickPulse = .35f;
-        s.clickX = w - 4.f; s.clickY = h - 7.f;
+        s.clickX = (i % 2 == 0) ? (w * 0.5f) : (w - 4.f);
+        s.clickY = (i % 2 == 0) ? (h * 0.5f) : (h - 7.f);
         const bool show = i < frames - 15;
         rt.originX = (i % 3) ? 0.f : -19.f;
         rt.originY = (i % 2) ? 8.f : -7.f;

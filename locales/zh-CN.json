@@ -275,5 +275,7 @@
   "Yes": "是",
   "You have unsaved changes. Save before closing?": "当前有未保存的更改，关闭前是否保存？",
   "Overwrite this saved preset with the current settings?": "确定用当前设置覆盖这个已保存的预设吗？",
-  "Overwrite preset": "覆盖预设"
+  "Overwrite preset": "覆盖预设",
+  "Click ripple strength": "点击波纹强度",
+  "Click ripple": "点击波纹色"
 }
