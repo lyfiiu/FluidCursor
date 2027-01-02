@@ -2458,9 +2458,11 @@ private:
                         nextHwStatus = HwPointerStatus::SoftwareBlockedInvertBW;
                     } else if (activeCfg.rainbowCursor) {
                         nextHwStatus = HwPointerStatus::SoftwareBlockedRainbow;
-                    } else if (!guard.hardwareCursorActive) {
+                    } else if (!guard.hardwareCursorActive && !guard.hardwareDeferredForAnimation) {
                         nextHwStatus = HwPointerStatus::SoftwareFallback;
                     } else {
+                        // hardwareDeferredForAnimation: hardware mode stays armed; only the
+                        // currently animated busy glyph is drawn by the live SDF overlay (#110).
                         nextHwStatus = inRemoteSession ? HwPointerStatus::HardwareRemote : HwPointerStatus::HardwareLocal;
                     }
                 }
