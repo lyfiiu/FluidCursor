@@ -752,23 +752,21 @@ void CopyAppearance(Target& dst, const Source& src, bool includeSkin) {
     dst.customSkinOffsetY = src.customSkinOffsetY;
 }
 
+// Preset identity is the visual style only. Behaviour toggles (enableTrail, enableMorph,
+// breathingEffect, physicsMotionBlur, clickPulse, shakeToLocate) are deliberately NOT compared:
+// turning the trail / morph / click feedback off must not stop the current look from being
+// recognised as the built-in preset (or the saved user preset) it still looks like.
 bool MatchesPresetTemplate(const AppConfig& cfg, ThemePreset p) {
     const AppConfig ref = MakePresetTemplate(p);
     return cfg.cursorStyle == ref.cursorStyle &&
            cfg.trailStyle == ref.trailStyle &&
            cfg.morphAnimation == ref.morphAnimation &&
-           cfg.enableTrail == ref.enableTrail &&
-           cfg.enableMorph == ref.enableMorph &&
            cfg.realInvertCursor == ref.realInvertCursor &&
            cfg.invertMode == ref.invertMode &&
            cfg.rainbowCursor == ref.rainbowCursor &&
-           cfg.breathingEffect == ref.breathingEffect &&
            cfg.speedColors == ref.speedColors &&
            cfg.slashEffect == ref.slashEffect &&
            cfg.sparkParticles == ref.sparkParticles &&
-           cfg.physicsMotionBlur == ref.physicsMotionBlur &&
-           cfg.clickPulse == ref.clickPulse &&
-           cfg.shakeToLocate == ref.shakeToLocate &&
            NearF(cfg.shakeMaxScale, ref.shakeMaxScale) &&
            NearF(cfg.arrowSize, ref.arrowSize) &&
            NearF(cfg.arrowOpacity, ref.arrowOpacity) &&
@@ -1256,30 +1254,25 @@ std::wstring AppConfig::FormatActivePresetLabel() const {
     if (matched != ThemePreset::Custom) {
         return PresetDisplayName(matched);
     }
-    if (basePreset != ThemePreset::Custom) {
-        return std::wstring(PresetDisplayName(basePreset)) + fc::i18n::Tr(L" · Edited");
-    }
+    // No legacy "<built-in name> · Edited" suffix any more: the tooltip shows the matched user
+    // preset, then the matched built-in, and otherwise plain "Custom".
     return fc::i18n::Tr(L"Custom");
 }
 
+// Same rule as MatchesPresetTemplate(): a saved preset is identified by its visual style, so
+// changing a behaviour toggle alone must not stop the app from matching its own saved preset.
 bool AppConfig::ProfileMatchesAppearance(const SavedProfile& a, const SavedProfile& b) {
     return a.valid && b.valid &&
            a.basePreset == b.basePreset &&
            a.cursorStyle == b.cursorStyle &&
            a.trailStyle == b.trailStyle &&
            a.morphAnimation == b.morphAnimation &&
-           a.enableTrail == b.enableTrail &&
-           a.enableMorph == b.enableMorph &&
            a.realInvertCursor == b.realInvertCursor &&
            a.invertMode == b.invertMode &&
            a.rainbowCursor == b.rainbowCursor &&
-           a.breathingEffect == b.breathingEffect &&
            a.speedColors == b.speedColors &&
            a.slashEffect == b.slashEffect &&
            a.sparkParticles == b.sparkParticles &&
-           a.physicsMotionBlur == b.physicsMotionBlur &&
-           a.clickPulse == b.clickPulse &&
-           a.shakeToLocate == b.shakeToLocate &&
            NearF(a.shakeMaxScale, b.shakeMaxScale) &&
            NearF(a.arrowSize, b.arrowSize) &&
            NearF(a.arrowOpacity, b.arrowOpacity) &&
